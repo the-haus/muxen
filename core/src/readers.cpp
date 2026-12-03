@@ -40,11 +40,11 @@ class StreamReader : public Reader {
         }
         if (r == AVERROR_EOF) return std::nullopt;
         if (r != AVERROR(EAGAIN)) check(job_, r, Code::Internal, "filtering");
+        // The decoder is drained and the graph has its EOF: EAGAIN now means
+        // it holds nothing more. Done.
+        if (drained_) return std::nullopt;
       }
-      if (drained_) {
-        if (!graph_.graph) return std::nullopt;
-        continue;
-      }
+      if (drained_) return std::nullopt;
       // Decode one more frame into the graph.
       int r = avcodec_receive_frame(dec_.get(), frame_.get());
       if (r >= 0) {
@@ -55,16 +55,20 @@ class StreamReader : public Reader {
         av_frame_unref(frame_.get());
         continue;
       }
-      if (r == AVERROR_EOF) {
+      if (r != AVERROR_EOF && r != AVERROR(EAGAIN)) {
+        job_.log(AV_LOG_WARNING, "ffb: decode error: " + averrString(r));
+        // While draining, a decoder may report an error and still hold frames:
+        // keep asking, a bounded number of times.
+        if (sentEof_ && ++drainErrors_ < 64) continue;
+      }
+      if (r == AVERROR_EOF || sentEof_) {
+        // The end of the input. However we got here, the graph gets its EOF:
+        // without it, its sink answers EAGAIN for ever.
         drained_ = true;
         if (graph_.graph) (void)av_buffersrc_add_frame(graph_.src, nullptr);
         continue;
       }
-      if (r != AVERROR(EAGAIN)) {
-        job_.log(AV_LOG_WARNING, "ffb: decode error: " + averrString(r));
-      }
       // Feed a packet.
-      if (sentEof_) { drained_ = true; continue; }
       int ret = av_read_frame(in_.fmt, pkt_.get());
       if (ret < 0) {
         if (job_.cancelled()) throw Error(Code::Aborted, "aborted");
@@ -89,6 +93,7 @@ class StreamReader : public Reader {
   FramePtr out_ = makeFrame();
   PacketPtr pkt_ = makePacket();
   bool sentEof_ = false, drained_ = false, sinkConfigured_ = false;
+  int drainErrors_ = 0;
   double base_ = 0;
   std::optional<double> start_, end_;
 

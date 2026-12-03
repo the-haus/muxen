@@ -172,11 +172,29 @@ Result thumbnail(Job& job, const Input& input, const std::string& options) {
   AVFrame* candidate = nullptr;  // the last frame before `target`, used if nothing reaches it
   auto lastBefore = makeFrame();
   bool haveLast = false;
+  // On the way to `target` (seeking lands on the keyframe before it), frames no
+  // other frame refers to can't be the picture and can't change it: don't
+  // decode them. The last half second before the target, or before the end of
+  // the stream, decodes whole, so the "last frame before" fallback sees them all.
+  double skipBefore = target - 0.5;
+  if (st->duration != AV_NOPTS_VALUE && st->duration > 0) {
+    double stStart = st->start_time != AV_NOPTS_VALUE ? toSeconds(st->start_time, st->time_base) : base;
+    skipBefore = std::min(skipBefore, stStart + toSeconds(st->duration, st->time_base) - 0.5);
+  } else if (duration > 0) {
+    skipBefore = std::min(skipBefore, base + duration - 0.5);
+  } else {
+    skipBefore = -1;
+  }
+  const bool skipNonRef = exact && !cover;
   while (!got) {
     job.throwIfCancelled();
     int ret = av_read_frame(in.fmt, pkt.get());
     bool eof = ret < 0;
     if (!eof && pkt->stream_index != idx) { av_packet_unref(pkt.get()); continue; }
+    if (skipNonRef) {
+      double pt = eof || pkt->pts == AV_NOPTS_VALUE ? NAN : toSeconds(pkt->pts, st->time_base);
+      dec->skip_frame = std::isfinite(pt) && pt < skipBefore ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
+    }
     ret = avcodec_send_packet(dec.get(), eof ? nullptr : pkt.get());
     av_packet_unref(pkt.get());
     while (!got) {

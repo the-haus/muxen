@@ -220,7 +220,7 @@ Defaults defaultsFor(const std::string& fmt) {
       {"ipod", {"", "aac"}},       {"webm", {"vp9", "opus"}},     {"matroska", {"h264", "opus"}},
       {"ogg", {"", "opus"}},       {"opus", {"", "opus"}},        {"mp3", {"", "mp3"}},
       {"adts", {"", "aac"}},       {"wav", {"", "pcm_s16le"}},    {"flac", {"", "flac"}},
-      {"aiff", {"", "pcm_s16be"}}, {"caf", {"", "aac"}},          {"gif", {"gif", ""}},
+      {"aiff", {"", "pcm_s16be"}}, {"caf", {"", "alac"}},         {"gif", {"gif", ""}},
       {"apng", {"apng", ""}},      {"webp", {"libwebp_anim", ""}}, {"mpegts", {"h264", "aac"}},
       {"hls", {"h264", "aac"}},    {"ivf", {"vp9", ""}},          {"null", {"rawvideo", "pcm_s16le"}},
   };
@@ -523,7 +523,11 @@ void Engine::planAudio(InputFile& in, int aIdx, const Segment& seg, bool multi) 
     audio_.st->time_base = ist->time_base;
     return;
   }
-  if (codec.empty()) codec = defaultsFor(of->name).audio;
+  if (codec.empty()) {
+    codec = defaultsFor(of->name).audio;
+    // AIFF is big-endian PCM; builds without that encoder write AIFF-C 'sowt'.
+    if (codec == "pcm_s16be" && !avcodec_find_encoder_by_name("pcm_s16be")) codec = "pcm_s16le";
+  }
   if (codec.empty()) {
     enum AVCodecID id = av_guess_codec(of, nullptr, nullptr, nullptr, AVMEDIA_TYPE_AUDIO);
     if (id != AV_CODEC_ID_NONE) codec = avcodec_get_name(id);
@@ -669,6 +673,8 @@ void Engine::openVideoEncoder(InputFile& in, AVStream* ist) {
   if (v.maxFps && fps > *v.maxFps) fps = *v.maxFps;
   if (fps <= 0 || fps > 1000) fps = 30;
   video_.cfr = v.fps.has_value() || (v.maxFps && av_q2d(srcRate) > *v.maxFps);
+  // IVF stores one time base for the file and counts its length in frames: constant rate.
+  if (std::string(of->name) == "ivf") video_.cfr = true;
   video_.frameRate = av_d2q(fps, 1001000);
 
   const AVPixFmtDescriptor* sd = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(ist->codecpar->format));
@@ -1386,6 +1392,9 @@ Result Engine::run() {
   int aIdx = opt_.audio.enabled && of->audio_codec != AV_CODEC_ID_NONE ? first.bestStream(AVMEDIA_TYPE_AUDIO, opt_.audio.stream) : -1;
   // An image or GIF muxer has no audio_codec; an audio-only container no video.
   if (std::string(of->name) == "image2" || std::string(of->name) == "image2pipe") aIdx = -1;
+  // Audio containers that can carry a picture or a video track (M4A, MP3,
+  // FLAC, Ogg, WAV…): video only when asked for. (A cover is still kept.)
+  bool audioContainer = defaultsFor(of->name).video.empty() && !defaultsFor(of->name).audio.empty();
   // A cover picture (album art) is not a video: it's copied as the output's
   // cover where the container has one (MP4/MOV/M4A, MP3, FLAC), else dropped.
   int coverIdx = -1;
@@ -1399,12 +1408,14 @@ Result Engine::run() {
     vIdx = -1;
     coverOnly = true;
   }
+  bool wantVideo = !audioContainer || opt_.video.explicitlyRequested;
+  if (!wantVideo) vIdx = -1;
   if (opt_.video.stream >= 0 && vIdx < 0 && !coverOnly) throw Error(Code::NoStream, "stream " + std::to_string(opt_.video.stream) + " is not a video stream");
   if (opt_.audio.stream >= 0 && aIdx < 0) throw Error(Code::NoStream, "stream " + std::to_string(opt_.audio.stream) + " is not an audio stream");
   // Joining: the encoders are set up from the first input that has each kind
   // (an audio-only input may come first; inputs without it get black/silence).
   size_t vFile = 0, aFile = 0;
-  if (multi && vIdx < 0 && opt_.video.enabled && of->video_codec != AV_CODEC_ID_NONE && std::string(of->name) != "image2") {
+  if (multi && vIdx < 0 && wantVideo && opt_.video.enabled && of->video_codec != AV_CODEC_ID_NONE && std::string(of->name) != "image2") {
     for (size_t k = 1; k < files.size() && vIdx < 0; k++) {
       int idx = files[k]->bestStream(AVMEDIA_TYPE_VIDEO);
       if (idx >= 0 && !(files[k]->fmt->streams[idx]->disposition & AV_DISPOSITION_ATTACHED_PIC)) { vIdx = idx; vFile = k; }

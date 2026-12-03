@@ -47,6 +47,7 @@ void check(Job& job, int ret, Code code, const std::string& what) {
       ret == AVERROR_MUXER_NOT_FOUND || ret == AVERROR_FILTER_NOT_FOUND || ret == AVERROR_PROTOCOL_NOT_FOUND)
     c = Code::Unsupported;
   if (ret == AVERROR(ENOMEM)) c = Code::Limit;
+  if (ret == AVERROR_PATCHWELCOME) c = Code::Unsupported;  // a codec the muxer can't write yet (AAC in CAF)
   std::string msg = what + ": " + averrString(ret);
   std::string tail = job.logTail();
   if (!tail.empty()) msg += "\n" + tail;

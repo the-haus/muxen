@@ -1,0 +1,28 @@
+name: Feature request
+description: Something Muxen should do and doesn't.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you're trying to do
+      description: The task, not the solution. What would you build with it?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you'd like
+      description: The API or behavior you have in mind, if any.
+  - type: checkboxes
+    id: engines
+    attributes:
+      label: Engines you need it on
+      options:
+        - label: Node.js
+        - label: WebAssembly
+        - label: React Native
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Workarounds you've tried

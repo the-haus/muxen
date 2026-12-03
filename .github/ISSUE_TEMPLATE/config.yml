@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://muxen.dev
+    about: Guides and the API reference.
+  - name: Questions and ideas
+    url: https://github.com/the-haus/muxen/discussions
+    about: Ask how to do something, or float an idea before filing it.
+  - name: Security vulnerability
+    url: https://github.com/the-haus/muxen/security/advisories/new
+    about: Report it privately, not as an issue.

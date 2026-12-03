@@ -1,0 +1,73 @@
+name: Bug report
+description: Something doesn't work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. For a crash, memory error or hang caused by a media file,
+        please use [private vulnerability reporting](https://github.com/the-haus/muxen/security/advisories/new) instead.
+  - type: dropdown
+    id: package
+    attributes:
+      label: Package
+      options:
+        - muxen
+        - "@muxen/node"
+        - "@muxen/web"
+        - "@muxen/react-native"
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Engine
+      options:
+        - Node.js
+        - WebAssembly (threaded)
+        - WebAssembly (single-threaded)
+        - React Native (iOS)
+        - React Native (Android)
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: OS and version, plus the Node.js version, browser and version, or device model.
+      placeholder: "macOS 26.1, Node 24.11 / Chrome 142 / iPhone 15, iOS 26"
+    validations:
+      required: true
+  - type: textarea
+    id: capabilities
+    attributes:
+      label: capabilities() output
+      description: "The result of `await muxen.capabilities()` on the failing setup."
+      render: json
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: snippet
+    attributes:
+      label: Minimal snippet
+      description: The smallest code that shows the problem.
+      render: ts
+    validations:
+      required: true
+  - type: textarea
+    id: sample
+    attributes:
+      label: Sample file
+      description: If a particular file triggers it, attach it (zip it if GitHub refuses the type) or link to it. Only share files you're allowed to share.

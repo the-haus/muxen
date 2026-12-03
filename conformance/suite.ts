@@ -7,7 +7,7 @@
  */
 
 import type { Api, InputSource } from "../packages/shared/src/index.js";
-import { editPlan } from "./edit-plan.js";
+import { editPlan } from "./edit-plan";  // no extension: Metro resolves .ts only so
 
 export interface Harness {
   describe(name: string, fn: () => void): void;
@@ -786,7 +786,7 @@ export function conformance(api: Api, h: Harness) {
       expect(r.audio).toBeNull();
       const first = await api.thumbnail(r.data!, { at: 0, width: 32, format: "png" });
       const last = await api.thumbnail(r.data!, { at: 1.9, width: 32, format: "png" });
-      expect(first.data).not.toEqual(last.data);
+      expect(first.data.some((b, i) => b !== last.data[i])).toBe(true);  // it moves (the device runner has no .not)
     });
     run("a still picture without loop is one frame; the output's duration cuts", async () => {
       const r = await api.transcode({

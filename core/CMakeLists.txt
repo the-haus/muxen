@@ -76,6 +76,9 @@ foreach(flag IN LISTS FFMPEG_STATIC_LDFLAGS)
     set(_pending ON)
   elseif(flag MATCHES "^-[lL]")
     list(APPEND FFB_LINK_LIBS "${flag}")
+  elseif(flag MATCHES "^-sPTHREAD_POOL_SIZE=")
+    # FFmpeg's configure leaves its own pool size (4) in its link flags; coming
+    # after the binding's, it won. The binding sizes the pool (packages/wasm).
   else()
     list(APPEND FFB_LINK_FLAGS "${flag}")
   endif()

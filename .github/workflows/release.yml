@@ -1,0 +1,204 @@
+# Releases Muxen to npm: push a tag `v<version>` matching every package's version.
+#
+#   1. ci        the whole CI (every Node.js addon, both wasm builds, tested)
+#   2. ios, android   React Native's prebuilt libraries
+#   3. pack      every package packed, checked, and `npm publish --dry-run`
+#   4. publish   (tags only, environment `npm`) published in dependency order with
+#                provenance, then a GitHub release from CHANGELOG.md
+#
+# Run it from the Actions tab (workflow_dispatch) or on a PR that changes this file
+# for a dry run: everything but the publish job.
+#
+# npm auth: trusted publishing (OIDC) once each package has this workflow as its
+# trusted publisher. The very first release, before the packages exist, needs an
+# NPM_TOKEN secret (a short-lived granular token); delete it afterwards.
+name: Release
+on:
+  push: { tags: ["v*"] }
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/release.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
+    permissions:
+      contents: read
+      deployments: write
+
+  ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Tools
+        run: |
+          brew install nasm pkg-config
+          python3 -m venv .tools/py && .tools/py/bin/pip install -q meson ninja
+          echo "$PWD/.tools/py/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            vendor
+            .build/ios-arm64
+            .build/ios-sim-arm64
+            .build/ios-sim-x64
+          key: ffmpeg-ios-${{ hashFiles('build/**', 'build/sources.json') }}
+      - run: node scripts/fetch-vendor.mjs
+      - run: for t in ios-arm64 ios-sim-arm64 ios-sim-x64; do node build/build.mjs $t; done
+      - run: packages/react-native/scripts/xcframework.sh
+      - name: Check both slices
+        run: |
+          x=packages/react-native/prebuilt/MuxenCore.xcframework
+          test -f $x/ios-arm64/libMuxenCore.a
+          lipo -info $x/ios-arm64_x86_64-simulator/libMuxenCore.a | grep -q "x86_64 arm64\|arm64 x86_64"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rn-ios
+          path: |
+            packages/react-native/prebuilt/MuxenCore.xcframework
+            packages/react-native/prebuilt/include
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq nasm pkg-config
+          python3 -m venv .tools/py && .tools/py/bin/pip install -q meson ninja
+          echo "$PWD/.tools/py/bin" >> "$GITHUB_PATH"
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            vendor
+            .build/android-arm64
+            .build/android-arm
+            .build/android-x64
+            .build/android-x86
+          key: ffmpeg-android-${{ hashFiles('build/**', 'build/sources.json') }}
+      - run: node scripts/fetch-vendor.mjs
+      - run: for t in android-arm64 android-arm android-x64 android-x86; do node build/build.mjs $t; done
+      - run: packages/react-native/scripts/android-libs.sh
+      - name: Check every ABI
+        run: for abi in arm64-v8a armeabi-v7a x86_64 x86; do test -s packages/react-native/prebuilt/android/$abi/libMuxenCore.a; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rn-android
+          path: packages/react-native/prebuilt/android
+          if-no-files-found: error
+
+  pack:
+    needs: [ci, ios, android]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - name: Tag matches every package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          want=${GITHUB_REF_NAME#v}
+          for f in packages/*/package.json packages/node/npm/*/package.json; do
+            v=$(jq -r .version "$f"); [ "$v" = "$want" ] || { echo "::error file=$f::version $v, tag says $want"; exit 1; }
+          done
+      - uses: actions/download-artifact@v4
+        with: { pattern: muxen-node-*, path: artifacts }
+      - uses: actions/download-artifact@v4
+        with: { name: muxen-wasm, path: packages/web/wasm }
+      - uses: actions/download-artifact@v4
+        with: { name: rn-ios, path: packages/react-native/prebuilt }
+      - uses: actions/download-artifact@v4
+        with: { name: rn-android, path: packages/react-native/prebuilt/android }
+      - name: Place the addons
+        run: |
+          for d in packages/node/npm/*/; do
+            id=$(basename "$d")
+            test -f "artifacts/muxen-node-$id/muxen.node" || { echo "::error::no addon built for $id"; exit 1; }
+            cp "artifacts/muxen-node-$id/muxen.node" "$d"
+          done
+      - run: pnpm build
+      - name: Pack
+        run: |
+          mkdir -p tarballs
+          for d in packages/node/npm/*/ packages/shared packages/web packages/node packages/react-native packages/muxen; do
+            (cd "$d" && pnpm pack --pack-destination "$GITHUB_WORKSPACE/tarballs" >/dev/null)
+          done
+          ls -la tarballs
+      - name: Check the tarballs
+        run: |
+          set -euo pipefail
+          has() { tar -tzf "$1" | grep -q "^package/$2" || { echo "::error::$1 lacks $2"; exit 1; }; }
+          web=$(ls tarballs/muxen-web-*.tgz); rn=$(ls tarballs/muxen-react-native-*.tgz)
+          for t in tarballs/muxen-node-*-*.tgz; do has "$t" muxen.node; done
+          has "$web" wasm/muxen-mt.wasm; has "$web" wasm/muxen-st.wasm
+          has "$rn" prebuilt/MuxenCore.xcframework/
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do has "$rn" "prebuilt/android/$abi/libMuxenCore.a"; done
+          # No workspace: specifiers may reach npm.
+          for t in tarballs/*.tgz; do
+            if tar -xzOf "$t" package/package.json | grep -q '"workspace:'; then echo "::error::$t has a workspace: specifier"; exit 1; fi
+          done
+      - name: npm publish --dry-run
+        run: for t in tarballs/*.tgz; do npm publish "$t" --access public --dry-run; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tarballs
+          path: tarballs
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: pack
+    runs-on: ubuntu-24.04
+    environment: npm
+    permissions:
+      contents: write   # the GitHub release
+      id-token: write   # npm trusted publishing and provenance
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, registry-url: "https://registry.npmjs.org" }
+      - run: npm install -g npm@latest   # trusted publishing needs npm 11.5.1+
+      - uses: actions/download-artifact@v4
+        with: { name: tarballs, path: tarballs }
+      - name: Publish, dependencies first
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          publish() {
+            local t=$1 name version
+            name=$(tar -xzOf "$t" package/package.json | jq -r .name)
+            version=$(tar -xzOf "$t" package/package.json | jq -r .version)
+            if npm view "$name@$version" version >/dev/null 2>&1; then
+              echo "$name@$version is already on npm"; return
+            fi
+            npm publish "$t" --access public --provenance
+          }
+          for t in tarballs/muxen-node-*-*.tgz; do publish "$t"; done   # the platform addons
+          publish tarballs/muxen-core-*.tgz
+          publish tarballs/muxen-web-*.tgz
+          publish "$(ls tarballs/muxen-node-[0-9]*.tgz)"
+          publish tarballs/muxen-react-native-*.tgz
+          publish "$(ls tarballs/muxen-[0-9]*.tgz)"
+      - name: GitHub release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          awk -v v="$v" '$0 ~ "^## "v"( |$)" {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          test -s notes.md || echo "See CHANGELOG.md." > notes.md
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Muxen $v" --notes-file notes.md --verify-tag

@@ -214,7 +214,8 @@ Decoding, filter graphs, audio and muxing stay in WebAssembly: frames come out o
 graph, the browser encodes them, the packets go back into the same MP4 (or MOV,
 Matroska), faststart included. Timestamps, the keyframe interval and the frame count are
 the same as with the WebAssembly encoder; the bitrate comes from `bitrate` or `quality`
-(`crf` doesn't apply); B-frames are never used; the stream is tagged with its colour
+(`crf` doesn't apply); an encoder that uses B-frames (Firefox's can) is muxed with
+proper decode times; the stream is tagged with its colour
 (untagged sources are taken as BT.709 in HD, as players take them).
 
 - `hardware: "prefer"` falls back to the WebAssembly encoder where WebCodecs is missing

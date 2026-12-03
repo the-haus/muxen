@@ -1,6 +1,6 @@
 {
   "name": "@muxen/media",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Muxen: One FFmpeg API for web, React Native and Node. Import it and the right engine is picked for you: a native addon on Node.js, WebAssembly in browsers, a Nitro module on React Native.",
   "keywords": [
     "ffmpeg",

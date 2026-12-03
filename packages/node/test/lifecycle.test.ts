@@ -199,6 +199,13 @@ describe("the process and the event loop", () => {
     expect(r.status).toBe(0);
   });
 
+  it("stays alive while a samples() reader iterates, and exits after", () => {
+    const r = child(`const ff = await import(FFB); let n = 0; for await (const c of ff.samples(MP4)) n += c.samples; console.log("samples", n > 200000);`);
+    expect(r.stderr).not.toContain("unsettled top-level await");
+    expect(r.stdout.trim()).toBe("samples true");
+    expect(r.status).toBe(0);
+  });
+
   it("an abandoned reader on a JS source doesn't keep the process alive", () => {
     const r = child(`import { readFileSync } from "node:fs"; const ff = await import(FFB);
       const it = ff.frames(new Blob([readFileSync(MP4)]), { width: 32 }); await it.next(); console.log("one");`, 15_000);

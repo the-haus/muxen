@@ -342,7 +342,11 @@ export interface AudioOptions {
   encoder?: string;
   /** Bits per second. Default: 64 kb/s per channel (AAC), 48 (Opus); lossless codecs ignore it. */
   bitrate?: number;
-  /** Hz. Default the source's, adjusted to what the codec takes (Opus: 48000). */
+  /**
+   * Hz. Default the source's, adjusted to what the codec takes. Opus
+   * defaults to 48000 and always plays back (and reports) 48000: a lower
+   * rate here only narrows the coded bandwidth.
+   */
   sampleRate?: number;
   /** 1 = mono, 2 = stereo… Default the source's. */
   channels?: number;

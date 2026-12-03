@@ -805,6 +805,9 @@ void Engine::openAudioEncoder(AVStream* ist) {
 
   // Sample rate: asked for, else the source's, then the nearest the encoder takes.
   int rate = a.sampleRate.value_or(ist->codecpar->sample_rate > 0 ? ist->codecpar->sample_rate : 48000);
+  // Opus always plays back at 48 kHz (it's what every decoder outputs and what
+  // probe reports); a lower coding rate is only bandwidth: 48000 unless asked.
+  if (!a.sampleRate && codec->id == AV_CODEC_ID_OPUS) rate = 48000;
   const void* cfg = nullptr;
   int n = 0;
   avcodec_get_supported_config(c.get(), codec, AV_CODEC_CONFIG_SAMPLE_RATE, 0, &cfg, &n);
@@ -1602,7 +1605,8 @@ Result Engine::run() {
     a["codec"] = avcodec_get_name(audio_.st->codecpar->codec_id);
     a["encoder"] = audio_.copy ? json(nullptr) : json(audio_.enc->codec->name);
     a["copied"] = audio_.copy;
-    a["sampleRate"] = audio_.st->codecpar->sample_rate;
+    // Opus plays back at 48 kHz whatever rate it was coded at.
+    a["sampleRate"] = audio_.st->codecpar->codec_id == AV_CODEC_ID_OPUS ? 48000 : audio_.st->codecpar->sample_rate;
     a["channels"] = audio_.st->codecpar->ch_layout.nb_channels;
     a["bitRate"] = audio_.st->codecpar->bit_rate > 0 ? json(audio_.st->codecpar->bit_rate) : json(nullptr);
     r["audio"] = a;

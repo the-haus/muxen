@@ -105,11 +105,9 @@ jobs:
       - run: pnpm docs:build
       - name: Deploy to Cloudflare Pages
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ env.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ env.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy website/dist --project-name=muxen --branch=main --commit-dirty=true
+        # wrangler-action installs wrangler with `pnpm add`, which pnpm refuses in a
+        # workspace root; npx runs it without touching the workspace.
+        run: npx --yes wrangler@4 pages deploy website/dist --project-name=muxen --branch=main --commit-dirty=true
       - name: Deploy skipped
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && (env.CLOUDFLARE_API_TOKEN == '' || env.CLOUDFLARE_ACCOUNT_ID == '')
         run: |

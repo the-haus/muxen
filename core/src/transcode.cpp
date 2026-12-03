@@ -12,6 +12,7 @@
 // late still does).
 
 #include <algorithm>
+#include <set>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
@@ -567,6 +568,8 @@ class Engine {
   std::optional<EncoderFrame> nextExternal();
   /// One encoded frame back; `config` (avcC) comes with the first.
   void externalPacket(const uint8_t* data, size_t size, int64_t timestamp, bool keyframe, const uint8_t* config, size_t configSize);
+  /// Writes the packets held back to measure the encoder's reordering.
+  void externalDrain();
   void setExternalEncoder(std::string name, bool hardware) { externalName_ = std::move(name); video_.hardware = hardware; }
 
  private:
@@ -588,6 +591,18 @@ class Engine {
   std::map<int64_t, ExternalTime> externalTimes_;
   int64_t externalSinceKey_ = -1;
   int64_t externalLastDts_ = INT64_MIN;
+  // Decode timestamps for an encoder that reorders (B-frames: WebCodecs gives
+  // presentation times only). The first kExternalWindow packets are held to
+  // measure the reorder depth K; packet i then decodes at the (i-K)-th
+  // smallest presentation time, the first K before the first. K = 0 (no
+  // reordering): dts = pts, as written without the window.
+  static constexpr size_t kExternalWindow = 16;
+  std::vector<PacketPtr> externalHeld_;
+  std::multiset<int64_t> externalPts_;  // presentation times not yet used as a dts
+  int externalDepth_ = -1;              // K; -1 while measuring
+  int64_t externalCount_ = 0;           // packets given a dts
+  int64_t externalFirstPts_ = 0;
+  void externalWrite(PacketPtr pkt);
   int64_t externalBitrate_ = 0;
   std::string externalName_ = "external";
   /// The caller has frames enough to work on: the steps stop pulling.
@@ -1923,8 +1938,6 @@ void Engine::externalPacket(const uint8_t* data, size_t size, int64_t timestamp,
     throw Error(Code::Internal, "the external encoder returned a frame it wasn't given (" + std::to_string(timestamp) + " µs)");
   ExternalTime t = it->second;
   externalTimes_.erase(it);
-  if (t.pts <= externalLastDts_) throw Error(Code::Unsupported, "the external encoder reorders frames (B-frames)");
-  externalLastDts_ = t.pts;
   AVCodecParameters* par = video_.st->codecpar;
   if (config && configSize > 0 && par->extradata_size == 0) {
     if (configSize > (1u << 20)) throw Error(Code::Internal, "the external encoder's configuration is too large");
@@ -1941,6 +1954,47 @@ void Engine::externalPacket(const uint8_t* data, size_t size, int64_t timestamp,
   pkt->pts = pkt->dts = t.pts;
   pkt->duration = t.duration;
   if (keyframe) pkt->flags |= AV_PKT_FLAG_KEY;
+  if (externalDepth_ >= 0) return externalWrite(std::move(pkt));
+  externalHeld_.push_back(std::move(pkt));
+  if (externalHeld_.size() >= kExternalWindow) externalDrain();
+}
+
+void Engine::externalDrain() {
+  if (externalDepth_ >= 0 || !video_.external) return;
+  // K: how far a packet's place in decode order is past its place in
+  // presentation order, at most (0 without B-frames).
+  std::vector<int64_t> sorted;
+  for (auto& p : externalHeld_) sorted.push_back(p->pts);
+  std::sort(sorted.begin(), sorted.end());
+  int depth = 0;
+  for (size_t i = 0; i < externalHeld_.size(); i++) {
+    auto rank = std::lower_bound(sorted.begin(), sorted.end(), externalHeld_[i]->pts) - sorted.begin();
+    depth = std::max(depth, static_cast<int>(static_cast<int64_t>(i) - rank));
+  }
+  externalDepth_ = depth;
+  if (depth > 0) job_.log(AV_LOG_VERBOSE, "[muxen] the external encoder reorders frames (depth " + std::to_string(depth) + ")");
+  if (!externalHeld_.empty()) externalFirstPts_ = sorted.front();
+  std::vector<PacketPtr> held = std::move(externalHeld_);
+  externalHeld_.clear();
+  for (auto& p : held) externalWrite(std::move(p));
+}
+
+void Engine::externalWrite(PacketPtr pkt) {
+  if (externalDepth_ > 0) {
+    externalPts_.insert(pkt->pts);
+    int64_t i = externalCount_++;
+    if (i < externalDepth_) {
+      // Before the first frame shown, one frame duration apart.
+      pkt->dts = externalFirstPts_ - (externalDepth_ - i) * std::max<int64_t>(1, pkt->duration);
+    } else {
+      pkt->dts = *externalPts_.begin();
+      externalPts_.erase(externalPts_.begin());
+    }
+  }
+  if (pkt->dts <= externalLastDts_ || pkt->dts > pkt->pts)
+    throw Error(Code::Unsupported, "the external encoder reorders frames further than its first " +
+                                       std::to_string(kExternalWindow) + " showed (B-frames)");
+  externalLastDts_ = pkt->dts;
   write(pkt.get(), video_.st, video_.enc->time_base);
 }
 
@@ -3163,6 +3217,7 @@ class Session final : public TranscodeSession {
   }
   Result finish(const std::string& encoder, bool hardware) override {
     if (engine_.external()) engine_.setExternalEncoder(encoder, hardware);
+    engine_.externalDrain();  // a stream shorter than the window
     while (engine_.advance()) {}
     return engine_.complete();
   }

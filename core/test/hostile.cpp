@@ -300,28 +300,48 @@ int main(int argc, char** argv) {
   // Transcode sessions: the video encoded "outside" by a fake encoder that
   // answers each frame with a packet (bytes the muxer doesn't look into).
   const uint8_t avcc[] = {1, 0x64, 0, 0x1f, 0xff, 0xe1, 0, 4, 0x67, 0x64, 0, 0x1f, 1, 0, 4, 0x68, 0xee, 0x3c, 0x80};
-  auto session = [&](const std::vector<ffb::Input>& ins, const std::string& opts, size_t abandonAfter = SIZE_MAX, bool reorder = false) {
+  // reorder: 0 in order; 1 the second and third frames swapped; 2 every three
+  // frames after the first given as B-frames come (c, a, b: a pyramid); 3 the
+  // same, but only from frame 40 on (past what the session measures).
+  auto session = [&](const std::vector<ffb::Input>& ins, const std::string& opts, size_t abandonAfter = SIZE_MAX, int reorder = 0) {
     ffb::Job j;
     auto s = ffb::openTranscode(j, ins, ffb::Output{}, opts);
     std::string cfg = s->config();
     if (cfg == "null") throw std::runtime_error("no external video: " + opts);
-    size_t n = 0;
-    int64_t held = -1;
+    size_t n = 0, sent = 0;
+    std::vector<std::pair<int64_t, bool>> held;  // frames the fake encoder holds back
+    auto send = [&](int64_t ts, bool key) {
+      const uint8_t pkt[] = {0, 0, 0, 2, 0x65, static_cast<uint8_t>(sent)};
+      s->packet(pkt, sizeof pkt, ts, key, sent == 0 ? avcc : nullptr, sent == 0 ? sizeof avcc : 0);
+      sent++;
+    };
     while (auto f = s->next()) {
       if (f->data.size() != static_cast<size_t>(f->width * f->height * 3 / 2)) throw std::runtime_error("frame size");
       if (n == 0 && !f->keyframe) throw std::runtime_error("the first frame isn't a keyframe");
-      const uint8_t pkt[] = {0, 0, 0, 2, 0x65, static_cast<uint8_t>(n)};
-      if (reorder && n == 1) { held = f->timestamp; n++; continue; }
-      s->packet(pkt, sizeof pkt, f->timestamp, f->keyframe, n == 0 ? avcc : nullptr, n == 0 ? sizeof avcc : 0);
-      if (held >= 0) { s->packet(pkt, sizeof pkt, held, false, nullptr, 0); held = -1; }
+      bool groups = (reorder == 2 && n > 0) || (reorder == 3 && n >= 40);
+      if (reorder == 1 && (n == 1 || n == 2)) {
+        held.push_back({f->timestamp, f->keyframe});
+        if (n == 2) { send(held[1].first, false); send(held[0].first, false); held.clear(); }
+      } else if (groups && !f->keyframe) {
+        held.push_back({f->timestamp, false});
+        if (held.size() == 3) { send(held[2].first, false); send(held[0].first, false); send(held[1].first, false); held.clear(); }
+      } else {
+        for (auto& h : held) send(h.first, h.second);
+        held.clear();
+        send(f->timestamp, f->keyframe);
+      }
       if (++n >= abandonAfter) return n;  // dropped mid-way: everything released
     }
+    for (auto& h : held) send(h.first, h.second);
     ffb::Result r = s->finish("fake", false);
     if (r.json.find("\"encoder\":\"fake\"") == std::string::npos) throw std::runtime_error("result: " + r.json);
     if (r.bytes.empty()) throw std::runtime_error("no output");
     ffb::Job pj;
     std::string probe = ffb::probe(pj, mem(r.bytes), "").json;
-    if (probe.find("\"frames\":" + std::to_string(n)) == std::string::npos) throw std::runtime_error("frames: " + probe.substr(0, 400));
+    // MP4 counts its frames; Matroska doesn't, but the length still has to hold.
+    bool counted = probe.find("\"frames\":null") == std::string::npos;
+    if (counted && probe.find("\"frames\":" + std::to_string(n)) == std::string::npos) throw std::runtime_error("frames: " + std::to_string(n) + " sent, " + probe.substr(probe.find("\"frames\":"), 16));
+    if (!counted && probe.find("\"duration\":0.0,") != std::string::npos) throw std::runtime_error("no length: " + probe.substr(0, 400));
     return n;
   };
   auto still = slurp("still.jpg");
@@ -334,7 +354,13 @@ int main(int argc, char** argv) {
             R"({"inputs":[{"start":0.5,"end":2},{"loop":true,"fps":30,"duration":1.5}],"graph":"[0:v]scale=320:180,setsar=1[a];[1:v]scale=320:180,setsar=1[b];[a][b]concat=n=2:v=1:a=0[v]","map":{"video":"[v]","audio":"[0:a]"},"video":{"codec":"h264","hardware":"prefer","fps":30}})");
   });
   expect("session: abandoned mid-way", Expect::Ok, [&] { session({mem(mp4)}, R"({"video":{"codec":"h264","hardware":"prefer","maxSize":160}})", 7); });
-  expect("session: frames out of order", Expect::Error, [&] { session({mem(mp4)}, R"({"video":{"codec":"h264","hardware":"prefer","maxSize":160}})", SIZE_MAX, true); }, "UNSUPPORTED");
+  // Encoders with B-frames (WebCodecs in Firefox, VideoToolbox) give packets
+  // in decode order with presentation times only: the session finds the decode times.
+  expect("session: two frames swapped", Expect::Ok, [&] { session({mem(mp4)}, R"({"video":{"codec":"h264","hardware":"prefer","maxSize":160}})", SIZE_MAX, 1); });
+  expect("session: B-frames throughout (MP4)", Expect::Ok, [&] { session({mem(mp4)}, R"({"video":{"codec":"h264","hardware":"prefer","maxSize":160}})", SIZE_MAX, 2); });
+  expect("session: B-frames throughout (Matroska)", Expect::Ok, [&] { session({mem(mp4)}, R"({"format":"matroska","video":{"codec":"h264","hardware":"prefer","maxSize":160}})", SIZE_MAX, 2); });
+  expect("session: B-frames, a short clip", Expect::Ok, [&] { session({mem(mp4)}, R"({"video":{"codec":"h264","hardware":"prefer","maxSize":160},"end":0.3})", SIZE_MAX, 2); });
+  expect("session: reordering that starts late", Expect::Error, [&] { session({mem(mp4)}, R"({"video":{"codec":"h264","hardware":"prefer","maxSize":160}})", SIZE_MAX, 3); }, "UNSUPPORTED");
   expect("session: a packet for no frame", Expect::Error, [&] {
     ffb::Job j;
     auto s = ffb::openTranscode(j, {mem(mp4)}, ffb::Output{}, R"({"video":{"codec":"h264","hardware":"prefer","maxSize":160}})");

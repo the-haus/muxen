@@ -210,6 +210,10 @@ async function load(variant: "mt" | "st", base: string | undefined) {
   const level = (n: number) => (n <= 16 ? "error" : n <= 24 ? "warning" : n <= 32 ? "info" : n <= 40 ? "verbose" : "debug");
   mod = await create({
     ...(base ? { locateFile: (f: string) => new URL(f, base).href } : {}),
+    // The module aborted (out of memory, a trap): nothing on it can run again.
+    onAbort(what: unknown) {
+      fatal(`aborted: ${String(what)}`);
+    },
     ffbSourceRead(id: number, offset: number, dst: number, len: number): number {
       const s = sources.get(id);
       if (!s) return -1;
@@ -329,6 +333,7 @@ async function handle(m: ToWorker) {
         if (ok) post({ t: "done", id: m.id, json, ...(data ? { data } : {}) }, data ? [data.buffer] : []);
         else post({ t: "error", id: m.id, code, message: json });
       } catch (e) {
+        if (e instanceof WebAssembly.RuntimeError) throw e;
         post({ t: "error", id: m.id, code: "INTERNAL", message: (e as Error).message });
       } finally {
         for (const id of ioIds) sources.delete(id);
@@ -352,7 +357,7 @@ async function handle(m: ToWorker) {
       return;
     }
     case "next": {
-      const nativeId = nativeOf.get(m.id);
+      const nativeId = nativeOf.get(m.reader);
       if (nativeId === undefined) return post({ t: "done", id: m.id, json: "null" });
       mod!._ffb_reader_next(nativeId);
       const [ok, json, data, code] = await await_(nativeId);
@@ -361,12 +366,12 @@ async function handle(m: ToWorker) {
       return;
     }
     case "close": {
-      const nativeId = nativeOf.get(m.id);
+      const nativeId = nativeOf.get(m.reader);
       if (nativeId !== undefined) mod!._ffb_reader_close(nativeId);
-      nativeOf.delete(m.id);
-      const io = readerIo.get(m.id);
+      nativeOf.delete(m.reader);
+      const io = readerIo.get(m.reader);
       if (io) sources.delete(io);
-      readerIo.delete(m.id);
+      readerIo.delete(m.reader);
       post({ t: "done", id: m.id, json: "null" });
       return;
     }
@@ -375,12 +380,33 @@ async function handle(m: ToWorker) {
 
 const readerIo = new Map<number, number | undefined>();
 
+let dead = false;
+/** Tells the page this worker is unusable; it rejects what ran here and replaces it. */
+function fatal(message: string) {
+  if (dead) return;
+  dead = true;
+  post({ t: "fatal", message });
+}
+
+/** Every message gets an answer, even when handling it throws. */
+async function safely(m: ToWorker) {
+  try {
+    if (dead) throw new Error("the module aborted");
+    await handle(m);
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    if (e instanceof WebAssembly.RuntimeError || /^Aborted\(/.test(message)) fatal(message);
+    else if ("id" in m) post({ t: "error", id: m.id, code: "INTERNAL", message });
+    else fatal(message);
+  }
+}
+
 // Messages are handled in order per kind, but a long job must not block the
 // next message (a cancel): handle() is async and never awaited here.
 if (isNode) {
   const { parentPort } = await import(/* @vite-ignore */ "node:worker_threads" as string);
   (scope as any).postMessage = (m: unknown, t?: Transferable[]) => parentPort.postMessage(m, t);
-  parentPort.on("message", (m: ToWorker) => void handle(m));
+  parentPort.on("message", (m: ToWorker) => void safely(m));
 } else {
-  scope.onmessage = (e: MessageEvent<ToWorker>) => void handle(e.data);
+  scope.onmessage = (e: MessageEvent<ToWorker>) => void safely(e.data);
 }

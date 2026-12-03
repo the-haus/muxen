@@ -25,8 +25,9 @@ export type ToWorker =
   | { t: "run"; id: number; task: string; inputs: WorkerInput[]; output: WorkerOutput | null; options: string; job: WorkerJob }
   | { t: "cancel"; id: number }
   | { t: "open"; id: number; kind: "frames" | "samples"; input: WorkerInput; options: string; job: WorkerJob }
-  | { t: "next"; id: number }
-  | { t: "close"; id: number };
+  /** `reader` is the open request's id; `id` is this request's own (a close may overtake an open or a next). */
+  | { t: "next"; id: number; reader: number }
+  | { t: "close"; id: number; reader: number };
 
 export type FromWorker =
   | { t: "ready"; version: string }
@@ -34,4 +35,6 @@ export type FromWorker =
   | { t: "log"; id: number; level: string; message: string }
   | { t: "chunk"; id: number; data: Uint8Array }
   | { t: "done"; id: number; json: string; data?: Uint8Array }
-  | { t: "error"; id: number; code: string; message: string };
+  | { t: "error"; id: number; code: string; message: string }
+  /** The module is unusable (it aborted: out of memory, a trap): the page replaces the worker. */
+  | { t: "fatal"; message: string };

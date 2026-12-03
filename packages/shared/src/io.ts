@@ -108,8 +108,10 @@ export function commonInput(src: InputSource): NativeInput | null {
       const r = streamReader(d.stream as ReadableStream<Uint8Array>);
       return withFormat({ kind: "stream", ...r, ...(typeof d.size === "number" ? { size: d.size } : {}) });
     }
-    if ("path" in d || "url" in d) return null;
+    // A stream first: Node streams carry .path (fs.ReadStream) or .url
+    // (http.IncomingMessage, the request path) without being descriptors.
     if (isAsyncIterable(src)) return { kind: "stream", ...streamReader(src) };
+    if ("path" in d || "url" in d) return null;
   }
   throw new InvalidArgumentError("unsupported input: pass a path, URL, bytes, Blob, stream or { source }");
 }
@@ -139,7 +141,10 @@ export function commonOutput(target: OutputTarget, format: string | undefined): 
       output: {
         kind: "sink",
         ...(format ? { format } : {}),
-        write: (chunk) => sink.write(chunk.slice()),
+        write: (chunk) => {
+          const r = sink.write(chunk.slice());
+          return typeof r === "boolean" ? undefined : r; // Node.js Writables are handled (with drain) by the Node engine
+        },
         ...(sink.seek ? { seek: (p: number) => sink.seek!(p) } : {}),
       },
       finish: async () => { await sink.close?.(); },

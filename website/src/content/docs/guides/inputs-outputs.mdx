@@ -104,6 +104,7 @@ always returns its image in `data`, and `waveform`, `frames` and `samples` retur
 | omitted | `result.data`, a `Uint8Array` | regular, index moved to the front |
 | a path or `file:` URL (Node.js, React Native) | the file | regular, `faststart` by default |
 | a `FileSystemFileHandle` from OPFS (browser) | the file, written from the worker | regular, any size |
+| another `FileSystemFileHandle` (`showSaveFilePicker()`) | the file, streamed | fragmented |
 | a [`ByteSink`](/reference/io/#bytesink) with `seek` (Node.js) | `write`/`seek` calls | regular |
 | a `ByteSink` without `seek`, a `WritableStream`, a Node.js `Writable` | chunks as they're made | fragmented |
 
@@ -143,15 +144,13 @@ written **fragmented**, which every player and Media Source Extensions accept. A
 gets a regular MP4 on Node.js. In the browser and on React Native, sinks don't seek: the browser sends
 chunks of about 1 MiB from the worker. Use OPFS when you need a regular MP4 that doesn't fit in memory.
 
-<Aside type="tip">
-The Node.js engine accepts `FileHandle`s and `Writable`s, but the `InputSource` and `OutputTarget` types
-don't list them yet, so TypeScript needs a cast. Readables need none: they're async iterables.
-</Aside>
 
 ### OPFS in the browser
 
 A `FileSystemFileHandle` from the Origin Private File System is written in place from the worker,
 through a synchronous access handle: seekable, a regular MP4 of any size, no memory spent on the result.
+Other handles, such as one from `showSaveFilePicker()`, are written through their `createWritable()`
+stream, so an MP4 there comes out fragmented.
 
 <Snippet file="web/io-web.ts" region="outputs" />
 

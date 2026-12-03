@@ -66,7 +66,7 @@ Notes:
 - Every job runs on its own native thread, never the libuv pool, so a long encode doesn't stall the
   server's other I/O. Many uploads at once still compete for the CPU: run them through a queue with as
   many workers as you have cores to spare.
-- To skip the temporary file, pass the request as `{ stream: req, format: "mp4" }`. Streams are read once,
+- To skip the temporary file, pass the request itself (`transcode(req, …)`). Streams are read once,
   front to back; an MP4 with its index at the end is then buffered in memory, and you can't probe and
   transcode the same stream twice. The file is simpler and bounded.
 - Keep `e.log` in your logs. It's FFmpeg's own explanation, and not for users.

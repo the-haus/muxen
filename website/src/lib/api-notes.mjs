@@ -14,7 +14,6 @@ const size = {
 
 /** @type {Record<string, string>} */
 export const NOTES = {
-  "ByteSink.write": "Receives the next bytes. Return a promise to make the engine wait (backpressure).",
   "ByteSink.seek": "Moves the write position. Present: MP4/MOV are written normally, index included.",
   "ByteSink.close": "Called once after the last write, on success and on failure.",
   "FileSystemFileHandleLike.kind": "Always `\"file\"`.",

@@ -59,7 +59,15 @@ export type InputSource =
   | ReadableStream<Uint8Array>
   | AsyncIterable<Uint8Array>
   | RandomAccessSource
+  | FileHandleLike
   | InputDescriptor;
+
+/** A Node.js `FileHandle` (from `fs/promises` `open()`), read by position. Node.js only. */
+export interface FileHandleLike {
+  readonly fd: number;
+  stat(): Promise<{ size: number | bigint }>;
+  read(...args: any[]): Promise<{ bytesRead: number }>;
+}
 
 export type InputDescriptor =
   | { path: string; format?: string }
@@ -75,7 +83,8 @@ export type InputDescriptor =
  * are written as fragmented MP4, which every player and MSE accept.
  */
 export interface ByteSink {
-  write(chunk: Uint8Array): void | Promise<void>;
+  /** A Node.js `Writable` fits as is: a `false` return waits for `drain`. */
+  write(chunk: Uint8Array): void | boolean | Promise<void>;
   seek?(position: number): void | Promise<void>;
   close?(): void | Promise<void>;
 }
@@ -85,8 +94,10 @@ export interface ByteSink {
  *
  * - `string`: a path to write (Node.js, React Native).
  * - `WritableStream<Uint8Array>`, Node.js `Writable`, {@link ByteSink}: streamed.
- * - `FileSystemFileHandle` (web): written through OPFS or the File System
- *   Access API, seekable, never held in memory whole.
+ * - `FileSystemFileHandle` (web): an OPFS file (`navigator.storage.getDirectory()`)
+ *   is written in place from the worker, seekable, never held in memory
+ *   whole. Other handles (`showSaveFilePicker()`) are written through
+ *   `createWritable()` as a stream, so MP4 comes out fragmented.
  */
 export type OutputTarget = string | URL | WritableStream<Uint8Array> | ByteSink | FileSystemFileHandleLike;
 
@@ -272,7 +283,7 @@ export type ContainerFormat =
  * Use the device's hardware encoder: `"prefer"` (default) tries VideoToolbox
  * (Apple) or MediaCodec (Android) and falls back to software if it's missing
  * or fails to start; `"require"` fails instead; `"never"` uses software only.
- * In the browser this chooses WebCodecs where the codec allows.
+ * In the browser every encoder is software (WebAssembly) for now.
  */
 export type HardwarePreference = "prefer" | "require" | "never";
 

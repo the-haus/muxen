@@ -53,7 +53,7 @@ The same code runs everywhere. `@ffmpeg-bindings/ffmpeg` picks the engine:
   error (`InvalidInputError`, `NoStreamError`, …), never a crash; `limits` cap
   duration, pixels and output size; everything takes an `AbortSignal`.
 - **Tested the same way everywhere.** One conformance suite
-  ([`conformance/suite.ts`](../../conformance/suite.ts), 37 tests over 21 media
+  ([`conformance/suite.ts`](../../conformance/suite.ts), 60 tests over 43 media
   fixtures) runs against every engine: Node.js; WebAssembly under Node and in
   Chromium, Firefox and WebKit, threaded and not; React Native on the iOS
   simulator and an Android emulator.

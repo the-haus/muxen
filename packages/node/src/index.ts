@@ -76,7 +76,11 @@ const engine: Engine = {
   async input(src: InputSource, signal?: AbortSignal) {
     const format = src && typeof src === "object" && "format" in src ? (src as { format?: string }).format : undefined;
     let s: unknown = src;
-    if (src && typeof src === "object" && !(src instanceof URL)) {
+    // Descriptors { path } and { url }; a stream that happens to carry such a
+    // property (http.IncomingMessage's request path, fs.ReadStream's file) is
+    // read as the stream it is, by the shared input handling.
+    const isStream = (v: object) => Symbol.asyncIterator in v || typeof (v as { getReader?: unknown }).getReader === "function";
+    if (src && typeof src === "object" && !(src instanceof URL) && !isStream(src)) {
       if ("path" in src) s = (src as { path: string }).path;
       else if ("url" in src) s = (src as { url: string | URL }).url;
     }

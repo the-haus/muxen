@@ -28,7 +28,7 @@ Requirements:
 ## Use
 
 ```ts
-import * as FileSystem from "expo-file-system";
+import { File, Paths } from "expo-file-system";
 import { probe, transcode, thumbnail, waveform } from "@ffmpeg-bindings/react-native";
 
 // Inputs: file:// URIs, absolute paths, http(s) URLs, or bytes (Uint8Array / ArrayBuffer).
@@ -36,7 +36,7 @@ const info = await probe(videoUri);
 console.log(info.duration, info.video?.width, info.video?.rotation);
 
 // Write a file: pass a path or file:// URI as output.
-const out = FileSystem.cacheDirectory + "upload.mp4";
+const out = new File(Paths.cache, "upload.mp4").uri;
 await transcode(videoUri, {
   output: out,
   video: { codec: "h264", maxSize: 1280, quality: 70 },
@@ -62,7 +62,7 @@ The complete option reference is in the main README and in the TypeScript types.
 
 ## Platform notes
 
-- **`content://` URIs** (Android picker results) can't be opened by path. Copy the file to the cache directory first, for example with `FileSystem.copyAsync`, or pass its bytes.
+- **`content://` URIs** (Android picker results) can't be opened by path. Copy the file to the cache directory first (`await new File(uri).copy(new File(Paths.cache, "pick.mp4"))`), or pass its bytes.
 - **Large files:** pass a path, not bytes. Bytes are copied into native memory once; a path is read as FFmpeg needs it.
 - **Output:** a path writes a file (MP4 gets `faststart`); no output keeps the result in memory. A stream or `{ write }` sink receives bytes while the job runs, as fragmented MP4 for MP4.
 - **Hardware encoders** don't exist in the iOS simulator or the Android emulator. There you get software encoding, and `video.hardware` in the result says which one was used.

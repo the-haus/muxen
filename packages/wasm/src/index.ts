@@ -19,6 +19,7 @@
 
 import {
   AbortError,
+  commonOutput,
   createApi,
   InternalError,
   isBlob,
@@ -369,6 +370,16 @@ function isFileHandle(v: unknown): v is FileSystemFileHandle {
     typeof (v as FileSystemFileHandle).createWritable === "function";
 }
 
+/** Whether a file handle lives in the origin private file system. */
+async function inOpfs(h: FileSystemFileHandle): Promise<boolean> {
+  try {
+    const root = await navigator.storage?.getDirectory?.();
+    return !!root && (await root.resolve(h)) !== null;
+  } catch {
+    return false;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // The engine
 
@@ -406,7 +417,12 @@ const engine: Engine = {
   },
 
   async output(target: OutputTarget, format: string | undefined): Promise<PreparedOutput | null> {
-    if (isFileHandle(target)) return { output: { kind: "native", value: { kind: "opfs", handle: target }, ...(format ? { format } : {}) } };
+    if (isFileHandle(target)) {
+      // OPFS files are written in place from the worker (seekable). Others,
+      // such as showSaveFilePicker() handles, only offer createWritable().
+      if (await inOpfs(target)) return { output: { kind: "native", value: { kind: "opfs", handle: target }, ...(format ? { format } : {}) } };
+      return commonOutput(await target.createWritable(), format);
+    }
     if (typeof target === "string" || target instanceof URL)
       throw makeError("INVALID_ARGUMENT", "in the browser, output goes to memory (omit output), a stream, a sink or a FileSystemFileHandle");
     return null;

@@ -1,0 +1,58 @@
+---
+title: API reference
+description: "Every function, option and result of ffmpeg-bindings, generated from the TypeScript sources: one API for Node.js, browsers and React Native."
+---
+import ApiIndex from "../../../components/ApiIndex.astro";
+import { Aside, LinkCard, CardGrid } from "@astrojs/starlight/components";
+
+The API is the same on every engine. Its contract is
+[`packages/shared/src/types.ts`](https://github.com/the-haus/ffmpeg-bindings/blob/main/packages/shared/src/types.ts):
+the Node.js, WebAssembly and React Native engines take exactly these options and return exactly these results, and the
+C++ core reads the same shapes as JSON. If a field is documented, it works everywhere, unless its documentation names a
+platform.
+
+<Aside title="Generated from the source">
+The tables on these pages are rendered from the packages' TypeScript sources at build time: field names, types,
+optionality and comments can't drift from the code. Fields whose source has no comment get a short note from these
+docs. `pnpm docs:check` fails if an exported name is missing here.
+</Aside>
+
+## Import
+
+```bash
+npm install @ffmpeg-bindings/ffmpeg @ffmpeg-bindings/node            # Node.js
+npm install @ffmpeg-bindings/ffmpeg @ffmpeg-bindings/wasm            # browsers
+npm install @ffmpeg-bindings/ffmpeg @ffmpeg-bindings/react-native react-native-nitro-modules   # React Native
+```
+
+`@ffmpeg-bindings/ffmpeg` picks the engine through `package.json` export conditions (`node`, `browser`, `react-native`).
+Or import an engine package directly; they all export the same API, plus a few [engine-specific
+functions](/reference/engines/).
+
+## Functions
+
+| Function | Does |
+| --- | --- |
+| [`probe(input)`](/reference/probe/#probe) | container, duration, every stream: codec, size, rotation, display size, frame rate, HDR, bit depth, languages, tags, chapters |
+| [`transcode(input, options)`](/reference/transcode/#transcode) | convert, compress, resize, trim, rotate, re-container or join; streams copied when nothing changes |
+| [`remux(input, options)`](/reference/transcode/#remux) | copy the streams into another container |
+| [`trim(input, options)`](/reference/transcode/#trim) | keep a part, frame-exact or by copying |
+| [`extractAudio(input, options)`](/reference/transcode/#extractaudio) | the audio alone, copied when the container takes it |
+| [`concat(inputs, options)`](/reference/transcode/#concat) | join different files end to end |
+| [`thumbnail(input, options)`](/reference/thumbnail/#thumbnail) | one still as JPEG, PNG or WebP, at a time or the most representative |
+| [`thumbnails(input, options)`](/reference/thumbnail/#thumbnails) | several stills, evenly spaced or at given times |
+| [`waveform(input, options)`](/reference/waveform/#waveform) | peaks and RMS per bucket, for drawing |
+| [`frames(input, options)`](/reference/frames-samples/#frames) | an async iterator of decoded frames (RGBA, RGB, gray, YUV…) |
+| [`samples(input, options)`](/reference/frames-samples/#samples) | an async iterator of PCM chunks (`Float32Array` or `Int16Array`) |
+| [`capabilities()`](/reference/capabilities/#capabilities), [`canEncode`](/reference/capabilities/#canencode), [`canDecode`](/reference/capabilities/#candecode) | what this build and device can do |
+
+<CardGrid>
+  <LinkCard title="Inputs and outputs" href="/reference/io/" description="InputSource, OutputTarget, ByteSink, RandomAccessSource" />
+  <LinkCard title="Job options" href="/reference/jobs/" description="signal, onProgress, onLog, threads; Progress; Time" />
+  <LinkCard title="Errors" href="/reference/errors/" description="FFmpegError and its eight codes" />
+  <LinkCard title="Presets" href="/reference/presets/" description="web, upload, preview, webm, voice, music, gif" />
+</CardGrid>
+
+## Every exported name
+
+<ApiIndex />

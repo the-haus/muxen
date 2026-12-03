@@ -1,0 +1,214 @@
+---
+title: Browser threads and cross-origin isolation
+description: Turn on the threaded WebAssembly build with COOP/COEP headers — recipes for Vite, webpack, Next.js, Netlify, Cloudflare Pages and coi-serviceworker for hosts like GitHub Pages.
+---
+
+import { Aside, Tabs, TabItem, Steps } from "@astrojs/starlight/components";
+import Snippet from "../../../components/Snippet.astro";
+
+`@ffmpeg-bindings/wasm` ships two builds of FFmpeg: a **threaded** one (threads + SIMD)
+and a **single-threaded** one. Pages that are **cross-origin isolated** get the threaded
+build, several times faster for video; everywhere else the single-threaded build is used
+automatically. The API and the results are identical.
+
+From the [browser benchmarks](/benchmarks/) (5 s 720p clip, Chromium, M-series Mac):
+
+| job | threads | single thread |
+| --- | ---: | ---: |
+| thumbnail 320 px JPEG | 32 ms | 111 ms |
+| → 360p H.264 + AAC (fastest) | 239 ms | 880 ms |
+| → 360p VP9 + Opus (realtime) | 482 ms | 1699 ms |
+
+## What isolation is
+
+Threads in WebAssembly need `SharedArrayBuffer`, and browsers only allow it on pages
+that are cross-origin isolated. A page is isolated when its response carries two
+headers:
+
+```http
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+```
+
+- **COOP `same-origin`** puts the page in its own browsing context group: cross-origin
+  pop-ups and openers can't reach into it.
+- **COEP `require-corp`** makes the page load only cross-origin resources that agree to
+  it, with a `Cross-Origin-Resource-Policy` header or through CORS.
+
+`credentialless` instead of `require-corp` works in Chromium and Firefox and is easier
+with third-party images: cross-origin requests without CORS are sent without
+credentials instead of being blocked.
+
+## Check it
+
+<Snippet file="web/threads-check.ts" region="check" />
+
+`crossOriginIsolated` in the console says whether the page is isolated;
+[`capabilities()`](/reference/capabilities/#capabilities)`.threads` says whether the
+engine uses the threaded build. To choose yourself, call
+[`configure()`](/reference/engines/#configure) before the first job:
+
+<Snippet file="web/threads-check.ts" region="force" />
+
+The [playground](/playground/) shows which build it's running, and takes `?threads=0`
+and `?coi=0` to try the others.
+
+## Recipes
+
+Isolate the pages that run FFmpeg. The worker scripts and `.wasm` files come from your
+own origin, so they need nothing extra.
+
+<Tabs syncKey="host">
+<TabItem label="Vite">
+
+Headers for `vite` (dev) and `vite preview`; workers as ES modules; the packages left
+out of dependency pre-bundling so the worker and `.wasm` URLs stay intact:
+
+<Snippet file="config/vite.config.ts" title="vite.config.ts" />
+
+For production, set the same headers on your host (below).
+
+</TabItem>
+<TabItem label="webpack 5">
+
+webpack 5 follows `new URL("…", import.meta.url)`, so it emits the worker and the
+modules on its own. The dev server needs the headers:
+
+<Snippet file="config/webpack.config.mjs" title="webpack.config.mjs" />
+
+</TabItem>
+<TabItem label="Next.js">
+
+`headers()` in `next.config`, for the routes that use FFmpeg:
+
+<Snippet file="config/next.config.mjs" title="next.config.mjs" />
+
+Import the engine in client code only (see the [FAQ](/faq/#server-side-rendering-nextjs-and-similar)).
+
+</TabItem>
+<TabItem label="Netlify / Cloudflare Pages">
+
+A `_headers` file in the folder you publish:
+
+```text
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+```
+
+Narrow `/*` to the paths that run FFmpeg if the rest of the site embeds third-party
+content. This site publishes such a file.
+
+</TabItem>
+<TabItem label="GitHub Pages, any static host">
+
+Hosts that don't let you set headers can still be isolated with
+[coi-serviceworker](https://github.com/gzuidhof/coi-serviceworker): a service worker
+that adds the two headers to the responses it serves. See below.
+
+</TabItem>
+</Tabs>
+
+## coi-serviceworker
+
+<Steps>
+
+1. Install it and copy the script next to your page (or into a folder above it), so it's
+   served from your own origin. It can't be bundled and can't come from a CDN.
+
+   ```bash
+   npm install coi-serviceworker
+   cp node_modules/coi-serviceworker/coi-serviceworker.min.js public/coi-serviceworker.js
+   ```
+
+2. Load it with a plain `<script>` tag, before your app:
+
+   ```html
+   <script>
+     window.coi = {
+       // Register only where you need threads; true by default.
+       shouldRegister: () => true,
+       // True: remove an existing registration, and nothing else.
+       shouldDeregister: () => false,
+       // COEP: credentialless instead of require-corp.
+       coepCredentialless: () => false,
+       // Reload yourself, e.g. after asking the user.
+       doReload: () => window.location.reload(),
+       quiet: true,
+     };
+   </script>
+   <script src="/coi-serviceworker.js"></script>
+   ```
+
+3. On the first visit it registers the service worker and reloads the page; from then
+   on the worker adds the headers and the page is isolated.
+
+</Steps>
+
+The page has to be served over HTTPS (or from `localhost`). The `window.coi` object is
+optional; the defaults register and reload.
+
+This site does exactly this on the [playground](/playground/): it's isolated by the
+`_headers` file where the host honours it, and by coi-serviceworker elsewhere.
+`?coi=0` deregisters it to show the single-threaded build.
+
+## Third-party resources under `require-corp`
+
+Once a page is isolated, cross-origin images, scripts, fonts and iframes load only if
+they opt in:
+
+- the other server sends `Cross-Origin-Resource-Policy: cross-origin`, or
+- you request them with CORS (`crossorigin` on `<img>`, `<script>`, `<link>`) and the
+  server answers with `Access-Control-Allow-Origin`.
+
+If you can't control those servers, use `credentialless` (Chromium, Firefox) or
+isolate only the routes that run FFmpeg.
+
+URL inputs are fetched by the engine with `fetch`: an `https:` URL on another origin
+needs CORS for your origin either way, and is read by range when the server answers
+range requests.
+
+## Serving the `.wasm` files
+
+Bundlers that understand `new URL("…", import.meta.url)` (Vite, webpack 5, Parcel,
+esbuild with a plugin) copy the worker and the modules for you. If yours doesn't, or
+you serve them from a CDN, copy `node_modules/@ffmpeg-bindings/wasm/wasm/*` there and
+tell the engine:
+
+<Snippet file="web/threads-serving.ts" />
+
+[`WasmConfig`](/reference/engines/#wasmconfig) lists every setting: `threads`,
+`wasmBase` (ends with `/`), `worker` (a URL or a factory), `maxWorkers` and
+`threadsPerJob`.
+
+## Differences between the builds
+
+| | threaded | single-threaded |
+| --- | --- | --- |
+| Needs | cross-origin isolation | nothing |
+| Workers | one, shared by every job | up to `maxWorkers` (default 2), one job each |
+| Threads per job | `threadsPerJob` (default: cores, at most 8) | 1 |
+| Cancelling | the job stops at its next packet | its worker is terminated; a fresh one starts on the next job |
+
+Pass an `AbortSignal` either way; the job rejects with an
+[`AbortError`](/reference/errors/#aborterror).
+[`terminate()`](/reference/engines/#terminate) stops every worker at once.
+
+## Memory
+
+Browsers cap a page's WebAssembly memory at 4 GB, and some mobile browsers well below.
+Memory grows as a job needs it and is reused by the next one. A `File` input is read in
+slices and an OPFS output is written in place, so neither is held in memory. For
+untrusted uploads, set `limits` to fail fast (see
+[Untrusted uploads](/guides/untrusted-uploads/)).
+
+## WebCodecs
+
+[`capabilities()`](/reference/capabilities/#capabilities)`.webCodecs` lists the codecs
+this browser's WebCodecs can encode in hardware. The FFmpeg encoders are always
+available; WebCodecs acceleration for H.264 is planned.
+
+<Aside type="note">
+  `isolated` and `threads` can differ: an isolated page with `configure({ threads: false })`
+  runs single-threaded. Look at `capabilities().threads` to know which build runs.
+</Aside>

@@ -1,0 +1,126 @@
+---
+title: transcode, remux, trim, extractAudio, concat
+description: "transcode(input, options) and the named shortcuts: convert, compress, resize, trim, re-container and join media. Every option and the result."
+---
+import TypeTable from "../../../components/TypeTable.astro";
+import ApiFn from "../../../components/ApiFn.astro";
+import Snippet from "../../../components/Snippet.astro";
+import { Aside } from "@astrojs/starlight/components";
+
+`transcode` does every conversion; `remux`, `trim`, `extractAudio` and `concat` are named shortcuts
+that set a few of its options. All five take [`TranscodeOptions`](#transcodeoptions) and resolve to a
+[`TranscodeResult`](#transcoderesult). The [Transcoding guide](/guides/transcoding/) explains the choices.
+
+## Functions
+
+### transcode
+
+<ApiFn name="transcode" />
+
+<Snippet file="common/ref-transcode.ts" region="transcode" />
+
+What it does when you don't say:
+
+| | Default |
+| --- | --- |
+| Container | from `output`'s extension, else `"mp4"` |
+| Video codec | copied when nothing about the video changes and the container can hold it; else the container's usual codec (H.264 for MP4/MOV/MKV, VP9 for WebM) |
+| Audio codec | copied when nothing changes and the container takes it; else AAC for MP4/M4A, Opus for WebM/MKV/Ogg, MP3 for .mp3, PCM for WAV |
+| Rotation | applied (`autoRotate: true`): the output is upright |
+| Quality | `quality: 70`, mapped to each encoder's scale |
+| Keyframes | every 2 s |
+| MP4/MOV index | first (`faststart: true`) |
+| Metadata | kept (`metadata: "keep"`) |
+| Subtitles | dropped (`subtitles: false`) |
+| Output | `result.data`, in memory |
+
+### remux
+
+<ApiFn name="remux" />
+
+Sets `video` and `audio` to `"copy"` unless you pass them.
+
+<Snippet file="common/ref-transcode.ts" region="remux" />
+
+### trim
+
+<ApiFn name="trim" />
+
+Needs `start`, `end` or `duration`, else it rejects with an [`InvalidArgumentError`](/reference/errors/#invalidargumenterror).
+`exact` defaults to `true`: the video is re-encoded so the cut is frame-exact. `exact: false` copies the
+streams (unless you pass codecs), which is instant but starts at the keyframe before `start`.
+
+<Snippet file="common/ref-transcode.ts" region="trim" />
+
+### extractAudio
+
+<ApiFn name="extractAudio" />
+
+Drops the video. Without `format` or a path `output`, the container is `"m4a"`.
+
+<Snippet file="common/ref-transcode.ts" region="extractAudio" />
+
+### concat
+
+<ApiFn name="concat" />
+
+The same as `transcode(inputs, options)` with an array. Inputs are joined gaplessly, with silence where one has no
+audio; `segments` trims each input (one entry per input, in order).
+
+<Snippet file="common/ref-transcode.ts" region="concat" />
+
+## Options
+
+### TranscodeOptions
+
+<TypeTable name="TranscodeOptions" />
+
+### VideoOptions
+
+<TypeTable name="VideoOptions" />
+
+### AudioOptions
+
+<TypeTable name="AudioOptions" />
+
+### Limits
+
+<TypeTable name="Limits" />
+
+See [Untrusted uploads](/guides/untrusted-uploads/).
+
+### Segment
+
+<TypeTable name="Segment" />
+
+## Result
+
+### TranscodeResult
+
+<TypeTable name="TranscodeResult" />
+
+## Names
+
+### VideoCodec
+
+<TypeTable name="VideoCodec" />
+
+### AudioCodec
+
+<TypeTable name="AudioCodec" />
+
+### ContainerFormat
+
+<TypeTable name="ContainerFormat" />
+
+### HardwarePreference
+
+<TypeTable name="HardwarePreference" />
+
+### EncoderPreset
+
+<TypeTable name="EncoderPreset" />
+
+### Fit
+
+<TypeTable name="Fit" />

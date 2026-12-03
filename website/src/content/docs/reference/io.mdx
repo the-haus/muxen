@@ -1,0 +1,54 @@
+---
+title: Inputs and outputs
+description: "InputSource, InputDescriptor, RandomAccessSource, OutputTarget, ByteSink and FileSystemFileHandleLike: everything the API reads from and writes to."
+---
+import TypeTable from "../../../components/TypeTable.astro";
+import ApiFn from "../../../components/ApiFn.astro";
+import Snippet from "../../../components/Snippet.astro";
+import { Aside } from "@astrojs/starlight/components";
+
+Every function takes an [`InputSource`](#inputsource); `transcode` and its shortcuts write to an
+[`OutputTarget`](#outputtarget). Which kinds each engine takes, and how it reads them, is in
+[Inputs and outputs](/guides/inputs-outputs/).
+
+## Inputs
+
+### InputSource
+
+<TypeTable name="InputSource" />
+
+### InputDescriptor
+
+<TypeTable name="InputDescriptor" />
+
+The spelled-out forms, for when the container can't be detected. `format` is an FFmpeg demuxer name:
+
+<Snippet file="common/ref-io.ts" region="descriptor" />
+
+### RandomAccessSource
+
+<TypeTable name="RandomAccessSource" />
+
+<Snippet file="common/ref-io.ts" region="random" />
+
+## Outputs
+
+### OutputTarget
+
+<TypeTable name="OutputTarget" />
+
+| Engine | path (`string`/`URL`) | `WritableStream` / `ByteSink` | Node `Writable` | `FileSystemFileHandle` | omitted |
+| --- | --- | --- | --- | --- | --- |
+| Node.js | file written | streamed | streamed, with backpressure | | `result.data` |
+| Browser | rejected (`INVALID_ARGUMENT`) | streamed | | written in place, seekable | `result.data` |
+| React Native | file written (path or `file://`) | streamed | | | `result.data` |
+
+### ByteSink
+
+<TypeTable name="ByteSink" />
+
+<Snippet file="common/ref-io.ts" region="sink" />
+
+### FileSystemFileHandleLike
+
+<TypeTable name="FileSystemFileHandleLike" />

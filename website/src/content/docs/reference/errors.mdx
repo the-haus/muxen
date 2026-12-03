@@ -1,0 +1,85 @@
+---
+title: Errors
+description: "FFmpegError and its eight subclasses, their stable codes, and when each is thrown."
+---
+import TypeTable from "../../../components/TypeTable.astro";
+import ApiFn from "../../../components/ApiFn.astro";
+import Snippet from "../../../components/Snippet.astro";
+import { Aside } from "@astrojs/starlight/components";
+
+Every rejection from the library is an [`FFmpegError`](#ffmpegerror) with a stable `code`, and each code has its
+own class. [Progress, cancelling and errors](/guides/progress-errors/) shows how to handle them.
+
+<Snippet file="common/ref-errors.ts" />
+
+<Aside type="tip" title="instanceof or code">
+`instanceof` works with the classes you import from the same package you call. Code that may see errors from
+another copy of the library (two engines in one bundle, a worker boundary) should compare `e.code`.
+</Aside>
+
+| `code` | Class | Thrown when |
+| --- | --- | --- |
+| `INVALID_ARGUMENT` | [`InvalidArgumentError`](#invalidargumenterror) | the options are wrong: a reversed time (`start: 3, end: 2`), a filter with bad arguments, `trim` without a time, a string `output` in the browser |
+| `INVALID_INPUT` | [`InvalidInputError`](#invalidinputerror) | the input isn't media FFmpeg can read (garbage, zero bytes), or is damaged beyond use |
+| `NO_STREAM` | [`NoStreamError`](#nostreamerror) | there's no stream of the kind needed: a waveform of a video without audio, video options for an MP3 |
+| `UNSUPPORTED` | [`UnsupportedError`](#unsupportederror) | this build has no decoder, encoder, muxer or filter for it (`codec: "no-such-codec"`, an unknown filter) |
+| `ABORTED` | [`AbortError`](#aborterror) | the job's `signal` was aborted, before or during the job |
+| `LIMIT` | [`LimitError`](#limiterror) | a [`limits`](/reference/transcode/#limits) bound was exceeded, or memory ran out |
+| `IO` | [`IoError`](#ioerror) | reading the input or writing the output failed (a missing file, an HTTP error) |
+| `INTERNAL` | [`InternalError`](#internalerror) | a bug, or an FFmpeg failure with no better category |
+
+## Codes
+
+### ErrorCode
+
+<TypeTable name="ErrorCode" />
+
+## Classes
+
+### FFmpegError
+
+<TypeTable name="FFmpegError" />
+
+### InvalidArgumentError
+
+<TypeTable name="InvalidArgumentError" />
+
+### InvalidInputError
+
+<TypeTable name="InvalidInputError" />
+
+### NoStreamError
+
+<TypeTable name="NoStreamError" />
+
+### UnsupportedError
+
+<TypeTable name="UnsupportedError" />
+
+### AbortError
+
+<TypeTable name="AbortError" />
+
+### LimitError
+
+<TypeTable name="LimitError" />
+
+### IoError
+
+<TypeTable name="IoError" />
+
+### InternalError
+
+<TypeTable name="InternalError" />
+
+## Functions
+
+These turn what crosses an engine boundary into typed errors. You only need them when writing an engine.
+
+### makeError
+
+<ApiFn name="makeError" />
+
+### toError
+
+<ApiFn name="toError" />

@@ -1,0 +1,29 @@
+---
+title: waveform
+description: "waveform(input, options): peaks and RMS loudness of the audio in a fixed number of buckets, for drawing."
+---
+import TypeTable from "../../../components/TypeTable.astro";
+import ApiFn from "../../../components/ApiFn.astro";
+import Snippet from "../../../components/Snippet.astro";
+import { Aside } from "@astrojs/starlight/components";
+
+## Functions
+
+### waveform
+
+<ApiFn name="waveform" />
+
+<Snippet file="common/ref-waveform.ts" />
+
+Rejects with a [`NoStreamError`](/reference/errors/#nostreamerror) when the input has no audio. Drawing it:
+[Waveforms](/guides/waveforms/).
+
+## Types
+
+### WaveformOptions
+
+<TypeTable name="WaveformOptions" />
+
+### WaveformResult
+
+<TypeTable name="WaveformResult" />

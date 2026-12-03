@@ -1,0 +1,198 @@
+---
+import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
+import { Aside } from "@astrojs/starlight/components";
+
+const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL : import.meta.env.BASE_URL + "/";
+---
+<StarlightPage
+  frontmatter={{
+    title: "Playground",
+    description: "Run @ffmpeg-bindings/wasm in your browser: probe, thumbnail, waveform and transcode your own file or a sample clip.",
+    tableOfContents: false,
+    head: [
+      // coi-serviceworker makes static hosts without COOP/COEP headers (GitHub Pages)
+      // cross-origin isolated, so the threaded build can run. ?coi=0 turns it off.
+      {
+        tag: "script",
+        content: `window.coi = {
+  shouldRegister: () => new URLSearchParams(location.search).get("coi") !== "0",
+  shouldDeregister: () => new URLSearchParams(location.search).get("coi") === "0",
+  quiet: true,
+};`,
+      },
+      { tag: "script", attrs: { src: `${base}coi-serviceworker.js` } },
+    ],
+  }}
+>
+  <p>
+    This page runs the real <code>@ffmpeg-bindings/wasm</code> package in your browser, in Web Workers.
+    Your file never leaves this machine: it's read in slices from disk as FFmpeg asks for bytes.
+  </p>
+
+  <div class="pg not-content">
+    <div class="pg-status">
+      <span id="pg-threads" class="pg-badge">Loading FFmpeg…</span>
+      <span id="pg-env" class="pg-muted"></span>
+    </div>
+
+    <section class="pg-card" id="pg-drop">
+      <h2>1 · Pick a file</h2>
+      <div class="pg-row">
+        <label class="pg-button pg-primary">
+          Choose a video or audio file
+          <input type="file" id="pg-input" accept="video/*,audio/*,image/*,.mkv,.webm,.mov,.flac,.opus" hidden />
+        </label>
+        <button class="pg-button" id="pg-sample" type="button">Use the sample clip (5 s, 720p)</button>
+        <span id="pg-file" class="pg-muted">…or drop a file here.</span>
+      </div>
+      <div class="pg-row">
+        <button class="pg-button" id="pg-run-all" data-needs-input type="button" disabled>Run everything</button>
+        <button class="pg-button pg-danger" id="pg-cancel" type="button" hidden>Cancel</button>
+      </div>
+    </section>
+
+    <section class="pg-card">
+      <h2>2 · <code>probe(file)</code></h2>
+      <div class="pg-row">
+        <button class="pg-button" id="pg-run-probe" data-needs-input type="button" disabled>Probe</button>
+        <span id="pg-probe-sum" class="pg-muted"></span>
+      </div>
+      <details>
+        <summary>The <code>ProbeResult</code> JSON</summary>
+        <pre id="pg-probe-out" class="pg-pre"></pre>
+      </details>
+    </section>
+
+    <div class="pg-grid">
+      <section class="pg-card">
+        <h2>3 · <code>thumbnail(file)</code></h2>
+        <div class="pg-row">
+          <label>at <input id="pg-thumb-at" type="number" value="1" min="0" step="0.1" class="pg-num" /> s</label>
+          <label><select id="pg-thumb-format"><option value="webp">WebP</option><option value="jpeg">JPEG</option><option value="png">PNG</option></select></label>
+          <label><input type="checkbox" id="pg-thumb-rep" /> representative</label>
+          <button class="pg-button" id="pg-run-thumb" data-needs-input type="button" disabled>Thumbnail</button>
+        </div>
+        <img id="pg-thumb" alt="The thumbnail" class="pg-media" />
+        <div id="pg-thumb-meta" class="pg-muted"></div>
+      </section>
+
+      <section class="pg-card">
+        <h2>4 · <code>waveform(file)</code></h2>
+        <div class="pg-row">
+          <button class="pg-button" id="pg-run-wave" data-needs-input type="button" disabled>Waveform</button>
+          <span class="pg-muted">peaks (light) and RMS (solid)</span>
+        </div>
+        <canvas id="pg-wave" class="pg-wave"></canvas>
+        <div id="pg-wave-meta" class="pg-muted"></div>
+      </section>
+    </div>
+
+    <section class="pg-card">
+      <h2>5 · <code>transcode(file, options)</code></h2>
+      <div class="pg-controls">
+        <label>Output
+          <select id="pg-target">
+            <option value="mp4-h264">MP4 · H.264 + AAC</option>
+            <option value="webm-vp9">WebM · VP9 + Opus</option>
+            <option value="webm-vp8">WebM · VP8 + Opus</option>
+            <option value="gif">GIF (12 fps)</option>
+            <option value="m4a-aac">M4A · AAC (audio only)</option>
+            <option value="ogg-opus">Ogg · Opus (audio only)</option>
+            <option value="mp3">MP3 (audio only)</option>
+          </select>
+        </label>
+        <label>maxSize
+          <select id="pg-maxsize">
+            <option value="320">320 px</option>
+            <option value="480">480 px</option>
+            <option value="640" selected>640 px</option>
+            <option value="1280">1280 px</option>
+            <option value="0">original</option>
+          </select>
+        </label>
+        <label>preset
+          <select id="pg-preset">
+            <option value="fastest" selected>fastest</option>
+            <option value="fast">fast</option>
+            <option value="balanced">balanced</option>
+          </select>
+        </label>
+        <label>quality <span id="pg-quality-v">60</span>
+          <input id="pg-quality" type="range" min="0" max="100" value="60" />
+        </label>
+        <label>start <input id="pg-start" type="text" placeholder="0:01.5" class="pg-num" /></label>
+        <label>end <input id="pg-end" type="text" placeholder="4" class="pg-num" /></label>
+      </div>
+      <div class="pg-row">
+        <button class="pg-button pg-primary" id="pg-run-transcode" data-needs-input type="button" disabled>Transcode</button>
+        <progress id="pg-progress" max="1" value="0"></progress>
+      </div>
+      <div id="pg-progress-text" class="pg-muted"></div>
+      <pre id="pg-options" class="pg-pre pg-small"></pre>
+      <div id="pg-result" class="pg-result"></div>
+      <div id="pg-out-meta" class="pg-muted"></div>
+      <a id="pg-download" class="pg-button" hidden>Download</a>
+    </section>
+
+    <section class="pg-card">
+      <h2>Log</h2>
+      <pre id="pg-log" class="pg-pre pg-log"></pre>
+    </section>
+  </div>
+
+  <Aside title="Threads">
+    The threaded build needs a <a href={`${base}guides/browser-threads/`}>cross-origin isolated</a> page. This site sends
+    the COOP/COEP headers where the host allows it (<code>_headers</code>), and otherwise registers
+    <code>coi-serviceworker</code>, which adds them. Add <code>?coi=0</code> to the address to see the single-threaded
+    build, or <code>?threads=0</code> to turn threads off on an isolated page. The API and the results are the same.
+  </Aside>
+
+  <script src="../playground/main.ts"></script>
+</StarlightPage>
+
+<style is:global>
+  .pg { display: flex; flex-direction: column; gap: 1rem; margin-top: 1rem; }
+  .pg-status { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+  .pg-badge {
+    font-size: 0.8rem; font-weight: 600; padding: 0.2rem 0.65rem; border-radius: 999px;
+    border: 1px solid var(--ffb-border); background: var(--ffb-card-bg);
+  }
+  .pg-badge[data-on="true"] { background: var(--sl-color-accent-low); color: var(--sl-color-accent-high); border-color: var(--sl-color-accent); }
+  .pg-muted { font-size: 0.85rem; color: var(--sl-color-gray-3); }
+  .pg-card {
+    border: 1px solid var(--ffb-border); border-radius: 0.8rem; padding: 1rem 1.1rem;
+    background: var(--ffb-card-bg); display: flex; flex-direction: column; gap: 0.6rem; min-width: 0;
+  }
+  .pg-card[data-over] { outline: 2px dashed var(--sl-color-accent); }
+  .pg-card h2 { font-size: 1rem; margin: 0; color: var(--sl-color-white); }
+  .pg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 1rem; }
+  .pg-row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+  .pg-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.6rem; }
+  .pg-controls label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--sl-color-gray-2); }
+  .pg select, .pg input[type="text"], .pg input[type="number"] {
+    font: inherit; font-size: 0.85rem; padding: 0.3rem 0.45rem; border-radius: 0.4rem;
+    border: 1px solid var(--ffb-border); background: var(--sl-color-black); color: var(--sl-color-white);
+  }
+  .pg-num { width: 6rem; }
+  .pg-button {
+    font: inherit; font-size: 0.85rem; font-weight: 600; padding: 0.4rem 0.85rem; border-radius: 0.5rem; cursor: pointer;
+    border: 1px solid var(--ffb-border); background: var(--sl-color-black); color: var(--sl-color-white); text-decoration: none;
+  }
+  .pg-button:hover:not(:disabled) { border-color: var(--sl-color-accent); }
+  .pg-button:disabled { opacity: 0.45; cursor: not-allowed; }
+  .pg-primary { background: var(--ffb-grad); color: #fff; border-color: transparent; }
+  .pg-danger { border-color: #d9534f; color: #d9534f; }
+  .pg progress { flex: 1; min-width: 10rem; height: 0.6rem; accent-color: var(--sl-color-accent); }
+  .pg-pre {
+    margin: 0; max-height: 22rem; overflow: auto; font-size: 0.75rem; padding: 0.6rem 0.8rem;
+    border-radius: 0.5rem; background: var(--sl-color-black); border: 1px solid var(--ffb-border);
+  }
+  .pg-pre:empty { display: none; }
+  .pg-small { max-height: 12rem; }
+  .pg-log { max-height: 12rem; }
+  .pg-media, .pg-result img, .pg-result video { width: 100%; border-radius: 0.5rem; background: #0003; min-height: 2rem; }
+  .pg-media:not([src]) { display: none; }
+  .pg-result audio { width: 100%; }
+  .pg-wave { width: 100%; height: 7rem; border-radius: 0.5rem; background: var(--sl-color-black); }
+  details summary { cursor: pointer; font-size: 0.85rem; }
+</style>

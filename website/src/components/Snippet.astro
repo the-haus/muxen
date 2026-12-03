@@ -1,0 +1,41 @@
+---
+// A code sample from src/snippets/: the same file `pnpm docs:check` typechecks.
+// Lines above `// ---cut---` are setup the reader doesn't need; `region`
+// picks the lines between `// #region name` and `// #endregion name`.
+import { Code } from "@astrojs/starlight/components";
+
+interface Props {
+  file: string;
+  region?: string;
+  title?: string;
+  lang?: string;
+  mark?: string | string[];
+}
+
+const files = import.meta.glob("../snippets/**/*.{ts,tsx,mts,mjs,cjs,js,json}", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+
+const { file, region, title, lang, mark } = Astro.props;
+const raw = files[`../snippets/${file}`];
+if (raw === undefined) throw new Error(`Snippet: no file src/snippets/${file}`);
+
+let lines = raw.replace(/\r\n/g, "\n").split("\n");
+const cut = lines.findIndex((l) => l.trim() === "// ---cut---");
+if (cut >= 0) lines = lines.slice(cut + 1);
+if (region) {
+  const start = lines.findIndex((l) => l.trim() === `// #region ${region}`);
+  const end = lines.findIndex((l, i) => i > start && l.trim() === `// #endregion ${region}`);
+  if (start < 0 || end < 0) throw new Error(`Snippet: no region "${region}" in ${file}`);
+  lines = lines.slice(start + 1, end);
+}
+// Other regions' markers, and `void x;` lines that only quiet the typechecker, aren't for the reader.
+lines = lines.filter((l) => !/^\s*\/\/ #(end)?region\b/.test(l) && !/^\s*(void [\w.]+;\s*)+$/.test(l));
+// Common indentation off; blank lines trimmed at both ends.
+const indent = Math.min(...lines.filter((l) => l.trim()).map((l) => /^ */.exec(l)![0].length));
+lines = lines.map((l) => l.slice(Number.isFinite(indent) ? indent : 0));
+while (lines.length && !lines[0]!.trim()) lines.shift();
+while (lines.length && !lines.at(-1)!.trim()) lines.pop();
+
+const ext = file.split(".").pop()!;
+const language = lang ?? ({ mts: "ts", mjs: "js", cjs: "js" } as Record<string, string>)[ext] ?? ext;
+---
+<Code code={lines.join("\n")} lang={language} title={title} mark={mark} />

@@ -11,7 +11,13 @@
     "build": "pnpm -r --filter=./packages/* run build",
     "typecheck": "pnpm -r run typecheck",
     "test": "pnpm -r run test",
-    "fixtures": "bash fixtures/generate.sh"
+    "fixtures": "bash fixtures/generate.sh",
+    "docs:dev": "pnpm --filter @ffmpeg-bindings/shared --filter @ffmpeg-bindings/wasm run build && pnpm --filter @ffmpeg-bindings/website run dev",
+    "docs:build": "pnpm --filter @ffmpeg-bindings/shared --filter @ffmpeg-bindings/wasm run build && pnpm --filter @ffmpeg-bindings/website run build",
+    "docs:preview": "pnpm --filter @ffmpeg-bindings/website run preview",
+    "docs:check": "pnpm --filter @ffmpeg-bindings/website run check",
+    "docs:e2e": "pnpm --filter @ffmpeg-bindings/website run e2e",
+    "docs:screenshots": "pnpm --filter @ffmpeg-bindings/website run screenshots"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

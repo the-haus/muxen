@@ -1,0 +1,28 @@
+---
+// Headline numbers for the home page, taken from the README's benchmark tables.
+import { benchmarks, row } from "../lib/readme.mjs";
+const { node, web } = benchmarks();
+const probe = row(node, "probe");
+const wave = row(node, "waveform");
+const remux = row(node, "remux");
+const load = row(web, "load");
+const thumb = row(web, "thumbnail");
+const vp9 = row(web, "→ 360p VP9");
+const stats = [
+  { big: probe[3], what: "faster probe than spawning ffprobe", detail: `${probe[1]} vs ${probe[2]}, Node.js` },
+  { big: wave[3], what: "faster waveform than the ffmpeg CLI", detail: `${wave[1]} vs ${wave[2]}, 1000 buckets` },
+  { big: remux[3], what: "faster MP4 remux", detail: `${remux[1]} vs ${remux[2]}, stream copy` },
+  { big: load[1], what: "to load in the browser", detail: `ffmpeg.wasm: ${load[2]} (threaded builds)` },
+  { big: thumb[1], what: "for a 320 px JPEG thumbnail in the browser", detail: `ffmpeg.wasm: ${thumb[2]}` },
+  { big: vp9[1], what: "VP9 + Opus encode of a 5 s 720p clip in the browser", detail: `ffmpeg.wasm: ${vp9[2].replace(/[¹²]/g, "")}` },
+];
+---
+<div class="ffb-stats not-content">
+  {stats.map((s) => (
+    <div class="ffb-stat">
+      <div class="big ffb-gradient-text">{s.big}</div>
+      <div class="what">{s.what}</div>
+      <div class="detail">{s.detail}</div>
+    </div>
+  ))}
+</div>

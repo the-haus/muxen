@@ -1,0 +1,48 @@
+---
+title: Job options and time
+description: "JobOptions (signal, progress, logs, threads), Progress, LogLevel, LogLine, the Time type and seconds()."
+---
+import TypeTable from "../../../components/TypeTable.astro";
+import ApiFn from "../../../components/ApiFn.astro";
+import Snippet from "../../../components/Snippet.astro";
+import { Aside } from "@astrojs/starlight/components";
+
+Every function's options extend [`JobOptions`](#joboptions).
+
+<Snippet file="common/ref-jobs.ts" region="job" />
+
+## Types
+
+### JobOptions
+
+<TypeTable name="JobOptions" />
+
+`threads` must be a whole number ≥ 0 (0 means the default) and `logLevel` one of the [`LogLevel`](#loglevel) names;
+anything else rejects with an [`InvalidArgumentError`](/reference/errors/#invalidargumenterror).
+
+### Progress
+
+<TypeTable name="Progress" />
+
+### LogLevel
+
+<TypeTable name="LogLevel" />
+
+### LogLine
+
+<TypeTable name="LogLine" />
+
+### Time
+
+<TypeTable name="Time" />
+
+## Functions
+
+### seconds
+
+<ApiFn name="seconds" />
+
+Converts a [`Time`](#time) to seconds, as the library does for `thumbnails({ times })`. Other options are parsed
+by the C++ core, which accepts the same forms.
+
+<Snippet file="common/ref-jobs.ts" region="time" />

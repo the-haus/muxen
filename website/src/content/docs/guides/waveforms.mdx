@@ -1,0 +1,69 @@
+---
+title: Waveforms
+description: Peaks and loudness of any audio (or a video's audio) in as many values as you have pixels, and how to draw them on a canvas or as SVG.
+---
+import { Aside } from "@astrojs/starlight/components";
+import Snippet from "../../../components/Snippet.astro";
+
+[`waveform(input, options)`](/reference/waveform/#waveform) decodes the audio and reduces it to `buckets`
+values, ready to draw. It's fast because nothing is encoded: 1000 buckets from an M4A take a few
+milliseconds in Node.js (see [benchmarks](/benchmarks/)).
+
+## What you get
+
+| Field | |
+| --- | --- |
+| `peaks` | A `Float32Array`: the highest absolute sample in each bucket, 0–1. The outline of the sound. |
+| `rms` | A `Float32Array`: the root mean square of each bucket, 0–1. Perceived loudness. |
+| `duration` | Seconds of audio read. |
+| `sampleRate`, `channels` | The source's. |
+
+Peaks show transients (a drum hit, a click); RMS shows how loud a passage feels. A sine tone at amplitude
+0.8 has peaks of 0.8 and an RMS of 0.8 / √2, about 0.57. Drawing both, RMS in front, gives the familiar two-tone waveform.
+
+## Options
+
+<Snippet file="common/waveform-options.ts" />
+
+| Option | Default | |
+| --- | --- | --- |
+| `buckets` | 512 | How many values. |
+| `channel` | `"mix"` | Mix all channels, or a channel number (0 is the first). |
+| `start`, `end` | the whole input | A part, as [`Time`](/reference/jobs/#time)s. |
+| `stream` | the main audio | An audio stream by index (see [`probe`](/reference/probe/#probe)). |
+
+Like every job, it takes `signal`, `onProgress` and the other [job options](/reference/jobs/#joboptions).
+An input without audio rejects with a `NoStreamError`.
+
+## Choosing the number of buckets
+
+Ask for as many buckets as you'll draw: one per bar. For bars 2 px wide with a 1 px gap, that's the
+width in CSS pixels divided by 3. Fewer buckets than bars makes blocky bars; more is work you then throw away.
+
+For a seek bar or a scrubber that zooms, compute once at a high count (say 4000) and downsample on the
+client by taking the maximum of each group of peaks.
+
+## Drawing on a canvas
+
+<Snippet file="web/waveform-canvas.ts" title="waveform.ts" />
+
+The canvas gets a backing store in device pixels and is drawn in CSS pixels, so it stays sharp on
+high-density screens. Bars are mirrored around the middle, with a minimum height of one pixel so silence
+still shows as a line. Run it on your own file in the [playground](/playground/).
+
+## Rendering SVG on the server
+
+In Node.js, render once and serve a static picture, or send `Array.from(peaks)` as JSON and draw it in
+the client.
+
+<Snippet file="node/waveform-svg.ts" title="waveform-svg.ts" />
+
+<Aside type="tip">
+For audio players, compute waveforms when the file is uploaded and store the values with it. A few hundred
+floats are a few kilobytes; decoding the audio again on every page view isn't worth it.
+</Aside>
+
+## Going further
+
+`waveform` answers "what does it look like". For the samples themselves (to analyse, to play with Web
+Audio, to feed a speech model), read PCM with [`samples`](/guides/frames-samples/#samples-pcm-audio).

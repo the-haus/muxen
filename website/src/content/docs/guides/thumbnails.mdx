@@ -1,0 +1,80 @@
+---
+title: Thumbnails and posters
+description: Still pictures from video and cover art from audio, as JPEG, PNG or WebP; one or many, exact or fast, or the most representative frame.
+---
+import { Aside } from "@astrojs/starlight/components";
+import Snippet from "../../../components/Snippet.astro";
+
+[`thumbnail(input, options)`](/reference/thumbnail/#thumbnail) takes one still from a video (or an audio
+file's cover art) and returns it encoded, in `data`. [`thumbnails`](/reference/thumbnail/#thumbnails) takes
+several. Pictures come out upright, like transcoded video.
+
+## One picture
+
+<Snippet file="common/thumbnails.ts" region="basics" />
+
+| Option | Default | |
+| --- | --- | --- |
+| `at` | 10 % in, at most 10 s | Where in the video, a [`Time`](/reference/jobs/#time). Past the end takes the last frame. |
+| `exact` | `true` | Decode up to the exact time, or (`false`) take the keyframe before it: faster, especially far into long files. |
+| `representative` | | Pick the most typical of ~48 frames from `at` on, skipping black and blurred frames. |
+| `format` | `"jpeg"` | `"jpeg"`, `"png"` or `"webp"`. |
+| `quality` | 80 | 0–100. |
+| `width`, `height`, `maxSize`, `maxWidth`, `maxHeight`, `fit` | the source's size | As for [video](/guides/transcoding/#size): `maxSize` never enlarges; `fit` decides how a width×height box is filled. |
+| `autoRotate` | on | Apply the rotation phones record, so portrait video gives a portrait picture. |
+
+The default `at` skips past most fade-ins, so the first frame (often black) isn't your poster. For the
+best poster without picking a time, use `representative: true`.
+
+The result is a [`ThumbnailResult`](/reference/thumbnail/#thumbnailresult): `data`, `width`, `height`,
+`format`, `mimeType`, and `time`, the second the frame was taken from, which is `null` for cover art.
+
+## Several at once
+
+<Snippet file="common/thumbnails.ts" region="several" />
+
+`count` spreads pictures evenly from 5 % to 95 % of the duration (one picture: the middle); `times` asks
+for exact times instead. Every other option applies to each picture. The pictures are taken one after
+another and returned in order.
+
+## Showing one in a page
+
+A thumbnail is bytes and a MIME type: wrap it in a `Blob` and give the `<img>` an object URL.
+
+<Snippet file="web/thumbnail-img.ts" region="img" />
+
+### A poster for a video element
+
+<Snippet file="web/thumbnail-img.ts" region="poster" />
+
+### A scrubbing strip
+
+Draw several thumbnails onto one canvas. `exact: false` takes keyframes, which is plenty for a strip and
+much quicker.
+
+<Snippet file="web/thumbnail-img.ts" region="strip" />
+
+## Writing files in Node.js
+
+<Snippet file="node/thumbnail-files.ts" region="write" />
+
+On React Native, `data` is a `Uint8Array` too; show it as a `data:` URI or write it with your file system
+module. See [React Native specifics](/guides/react-native/).
+
+## Cover art and still images
+
+For an audio file with an embedded picture (album art), `thumbnail` returns that picture, with `time: null`.
+A still image works as an input too: a PNG or JPEG can be scaled and re-encoded the same way. An input
+with no picture at all rejects with a [typed error](/guides/progress-errors/).
+
+<Aside type="tip">
+Thumbnails are cheap: the [benchmarks](/benchmarks/) take a 320 px JPEG from an MP4 in Node.js and in the
+browser. For many previews of one long file, prefer `exact: false`, or read frames with
+[`frames`](/guides/frames-samples/) and `keyframesOnly`.
+</Aside>
+
+## Related
+
+- [Thumbnail reference](/reference/thumbnail/): every option and result field.
+- [Frames and samples](/guides/frames-samples/): raw decoded pixels instead of encoded images.
+- [Playground](/playground/): take a thumbnail of your own file.

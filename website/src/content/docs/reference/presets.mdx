@@ -1,0 +1,17 @@
+---
+title: Presets
+description: "Ready-made TranscodeOptions for common jobs: web, upload, preview, webm, voice, music and gif."
+---
+import TypeTable from "../../../components/TypeTable.astro";
+import ApiFn from "../../../components/ApiFn.astro";
+import Snippet from "../../../components/Snippet.astro";
+import { Aside } from "@astrojs/starlight/components";
+
+Plain objects of [`TranscodeOptions`](/reference/transcode/#transcodeoptions). Spread one and override what you need;
+spread the nested `video`/`audio` objects too, or your object replaces the preset's.
+
+<Snippet file="common/ref-presets.ts" />
+
+## presets
+
+<TypeTable name="presets" />

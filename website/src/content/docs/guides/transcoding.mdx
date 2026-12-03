@@ -1,0 +1,200 @@
+---
+title: Transcoding
+description: Codecs and containers, quality against bitrate against crf, sizing with maxSize and fit, frame rates, hardware encoders and their fallbacks, presets, trimming, joining, metadata and limits.
+---
+import { Aside } from "@astrojs/starlight/components";
+import Snippet from "../../../components/Snippet.astro";
+
+[`transcode(input, options)`](/reference/transcode/#transcode) converts, compresses, resizes, trims,
+rotates, re-containers and joins. Everything is an option object; the result says what was written.
+This page walks through the options in [`TranscodeOptions`](/reference/transcode/#transcodeoptions),
+[`VideoOptions`](/reference/transcode/#videooptions) and [`AudioOptions`](/reference/transcode/#audiooptions).
+
+## Codecs and containers
+
+<Snippet file="common/transcoding.ts" region="basics" />
+
+The container comes from `format`, else the output path's extension, else `"mp4"`. When you don't name a
+codec, each stream is **copied** if nothing about it changes and the container can hold it; otherwise
+it gets the container's usual codec:
+
+| Container | Video | Audio |
+| --- | --- | --- |
+| MP4, MOV | H.264 | AAC |
+| MKV | H.264 | Opus |
+| WebM | VP9 | Opus |
+| Ogg | | Opus |
+| M4A | | AAC |
+| MP3 | | MP3 |
+| WAV | | PCM |
+
+`video: "copy"` and `audio: "copy"` force a copy; `false` drops the stream. Named codecs are
+[`VideoCodec`](/reference/transcode/#videocodec) (`h264`, `hevc`, `vp9`, `vp8`, `av1`, `prores`, `mjpeg`,
+`png`, `gif`, `webp`, `ffv1`) and [`AudioCodec`](/reference/transcode/#audiocodec) (`aac`, `opus`, `mp3`,
+`flac`, `alac`, `vorbis`, `pcm_s16le`, `pcm_f32le`); any FFmpeg encoder name works too, and `encoder`
+picks a specific one. Whether this build has an encoder is a question for
+[`canEncode`](/reference/capabilities/#canencode): the default build is LGPL, with OpenH264, libvpx,
+libopus, LAME and libwebp, plus the device's hardware encoders ([licensing](/licensing/)).
+
+## Quality, bitrate or crf
+
+<Snippet file="common/transcoding.ts" region="quality" />
+
+| Option | Means | Use it when |
+| --- | --- | --- |
+| `quality` | 0–100, higher is better and larger. Default 70. Mapped to each encoder's own scale. | You want one knob that means the same across codecs and platforms. |
+| `crf` | The encoder's native constant-rate factor, for encoders that have one (x264, libvpx, SVT-AV1). | You know that encoder's scale and want exactly it. |
+| `bitrate` | Target bits per second. Overrides `quality`. | Size or bandwidth matters more than constant quality. |
+| `maxBitrate` | A ceiling for variable bitrate. | Constant quality, but capped for streaming. |
+
+`preset` trades speed against compression: `"fastest"`, `"fast"`, `"balanced"` (the default),
+`"quality"`, `"best"`. The faster ones suit previews and on-device work; the slower ones archiving.
+`keyframeInterval` is in seconds (default 2), `profile` the encoder profile (`"high"`, `"main"`,
+`"main10"`), and `pixelFormat` defaults to 4:2:0 for delivery codecs (10-bit for HDR HEVC).
+
+Audio has `bitrate` too. Its default is 64 kb/s per channel for AAC and 48 for Opus; lossless codecs
+ignore it.
+
+## Size
+
+<Snippet file="common/transcoding.ts" region="size" />
+
+Video comes out **upright**: the rotation phones record in metadata is applied (`autoRotate`, default
+`true`), so a portrait iPhone clip probed as 1920×1080 with `rotation: 90` comes out 1080 wide and 1920
+tall. Sizes are what you'll see after rotation.
+
+- `maxSize` shrinks so neither side exceeds it, and never enlarges. It's the one to reach for.
+- `maxWidth` / `maxHeight` bound one side each, never enlarging.
+- `width` or `height` alone sets that side; the other follows the aspect ratio.
+- `width` and `height` together make a box, and `fit` decides how the picture goes in it:
+
+| `fit` | Result |
+| --- | --- |
+| `"inside"` (default) | As large as possible within the box, aspect kept; the output takes the scaled size. |
+| `"contain"` | Like `inside`, then padded with black to exactly width×height. |
+| `"cover"` | Fills width×height, aspect kept, the overflow cropped. |
+| `"fill"` | Stretched to width×height. |
+
+## Frame rate
+
+<Snippet file="common/transcoding.ts" region="fps" />
+
+`fps` makes a constant rate, dropping or repeating frames. `maxFps` keeps the source's rate unless it's
+above the limit, which is usually what you want for phone video recorded at 60.
+
+## Hardware encoders
+
+<Snippet file="common/transcoding.ts" region="hardware" />
+
+| `hardware` | Behaviour |
+| --- | --- |
+| `"prefer"` (default) | Try VideoToolbox (macOS, iOS) or MediaCodec (Android); fall back to software if it's missing or fails to start. |
+| `"require"` | Fail instead of falling back. |
+| `"never"` | Software only. |
+
+`result.video.hardware` and `result.video.encoder` tell you what actually did the work. Hardware
+encoders cover H.264 and HEVC. On Node.js that means VideoToolbox on macOS; React Native uses
+VideoToolbox on iOS and MediaCodec on Android, falling back to OpenH264, libvpx, libopus and LAME. The iOS
+simulator and the Android emulator have no hardware encoders, so you get software there. In the browser,
+FFmpeg's own software encoders run in WebAssembly (OpenH264 for H.264, libvpx for VP8 and VP9);
+`capabilities().webCodecs` lists what the browser's WebCodecs could encode in hardware, and using it for
+H.264 is planned.
+
+## Presets
+
+[`presets`](/reference/presets/#presets) are option sets for common jobs: `web`, `upload`, `preview`,
+`webm`, `voice`, `music` and `gif`. Spread one and override what you need:
+
+<Snippet file="common/transcoding.ts" region="presets" />
+
+| Preset | What it makes |
+| --- | --- |
+| `web` | MP4 that plays everywhere: H.264 ≤ 1080p ≤ 30 fps, AAC 128 kb/s, index first. |
+| `upload` | Phone upload: 720p H.264 at a modest bitrate, stripped of location and device tags. |
+| `preview` | Small, quick previews: 480p, fast settings. |
+| `webm` | Open web formats: VP9 + Opus in WebM. |
+| `voice` | Speech: mono Opus at 32 kb/s. |
+| `music` | Music for the web: AAC 192 kb/s in M4A. |
+| `gif` | A looping GIF: 12 fps, 480 px wide, palette per clip. |
+
+## Trimming
+
+<Snippet file="common/transcoding.ts" region="trim" />
+
+`start`, `end` and `duration` are [`Time`](/reference/jobs/#time)s: seconds as a number, or strings like
+`"1:02.5"`, `"01:02:03.250"`, `"62.5"` or `"1500ms"`. `end` is input time; `duration` counts from `start`.
+
+- When the video is re-encoded, the cut is **frame-exact**: 1 s to 2.5 s of a 30 fps clip gives 45 frames.
+- When the video is copied, the cut starts at the keyframe before `start`: instant, but not exact.
+
+[`trim()`](/reference/transcode/#trim) is `transcode` with a required range and `exact` (default `true`);
+`exact: false` copies the streams. It rejects with an `InvalidArgumentError` when it has neither `start`,
+`end` nor `duration`, and so does any `start` after its `end`.
+
+## Joining
+
+<Snippet file="common/transcoding.ts" region="concat" />
+
+[`concat(inputs, options)`](/reference/transcode/#concat) (or `transcode` with an array) joins inputs end to
+end, gaplessly. Later inputs are scaled and resampled to match the first, so they can differ in size, codec
+and rate; set `width`, `height` and `fit` to choose the output frame yourself. Where an input has no audio,
+there's silence, so the audio runs as long as the video. `segments` gives each input its own `start`, `end`
+or `duration`, in order.
+
+## Metadata
+
+<Snippet file="common/transcoding.ts" region="metadata" />
+
+`"keep"` (the default) copies the input's container tags. `"strip"` writes none, removing GPS location and
+device names, which is what you want for anything users upload. An object sets tags on top of what's kept,
+and `null` removes one.
+
+## Audio
+
+<Snippet file="common/transcoding.ts" region="audio" />
+
+`sampleRate` and `channels` default to the source's, adjusted to what the codec takes (Opus is always
+48 kHz). `volume` is a gain factor, `normalize` loudness-normalises to −16 LUFS (EBU R128), and `filter` is
+an FFmpeg audio filter chain. `stream` picks an audio track by index (see
+[`probe`](/reference/probe/#probe)); the default is the main one.
+
+## Filters, subtitles and encoder options
+
+<Snippet file="common/transcoding.ts" region="filters" />
+
+- `video.filter` is an FFmpeg filter chain, applied after rotation and before scaling.
+- `video.options` / `audio.options` pass raw encoder options, as FFmpeg names them.
+- `subtitles: true` copies the subtitle streams the container can hold (default `false`).
+- `video.stream` / `audio.stream` choose streams by index.
+
+A filter this build doesn't have rejects with an `UnsupportedError`; a broken one (`"scale=w=banana"`) with
+an `InvalidArgumentError`. See [Progress, cancelling and errors](/guides/progress-errors/).
+
+## The named helpers
+
+<Snippet file="common/transcoding.ts" region="helpers" />
+
+| Helper | Is |
+| --- | --- |
+| [`remux`](/reference/transcode/#remux) | `transcode` with `video: "copy"` and `audio: "copy"` unless you say otherwise: `.mov` → `.mp4` without re-encoding. |
+| [`trim`](/reference/transcode/#trim) | `transcode` with a required range and `exact`. |
+| [`extractAudio`](/reference/transcode/#extractaudio) | `video: false`, M4A unless you name a format or an output path; the audio is copied when the container takes it. |
+| [`concat`](/reference/transcode/#concat) | `transcode` with several inputs. |
+
+GIFs get a palette made for the clip (the result's pixel format is `pal8`). `presets.gif` is a good start.
+
+## Limits
+
+`limits` bound a job for untrusted input: `maxDuration`, `maxWidth`, `maxHeight`, `maxPixels` (of the source
+video) and `maxOutputBytes`. A breach rejects with a `LimitError`. See [Untrusted uploads](/guides/untrusted-uploads/).
+
+## What you get back
+
+A [`TranscodeResult`](/reference/transcode/#transcoderesult): the muxer used (`format`), `duration` and `size`
+written, and for each of `video` and `audio` the codec, the `encoder` (null when copied), whether it was
+`copied`, and for video whether `hardware` did it, its size, pixel format, frame rate and frame count. Plus
+`elapsed`, `speed` (`duration / elapsed`), `mimeType` and, for memory output, `data`.
+
+<Aside type="tip">
+Try the options on your own file in the [playground](/playground/): it shows the `transcode` call it makes.
+</Aside>

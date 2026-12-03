@@ -1,0 +1,179 @@
+---
+title: Building from source
+description: Build FFmpeg and the codec libraries for every target, the Node.js addon, the WebAssembly modules and the React Native libraries; run the conformance suite; build this site.
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+Prebuilt packages cover the usual platforms. Build yourself to change the codec set
+(a *profile*), to make a GPL build, or to work on the bindings.
+
+## Once
+
+```bash
+node scripts/fetch-vendor.mjs        # FFmpeg and the codec libraries, at the pinned commits (build/sources.json)
+corepack enable && pnpm install
+```
+
+Tools:
+
+| For | You need |
+| --- | --- |
+| everything | CMake ≥ 3.20, Ninja and Meson, pkg-config |
+| x86 targets | nasm |
+| WebAssembly | emsdk 7.0.1 in `.tools/emsdk`, or wherever `$EMSDK` points |
+| Android | the NDK in `~/Library/Android/sdk/ndk` or `$ANDROID_NDK_HOME` |
+| Apple targets | Xcode |
+
+Meson and Ninja in a virtual environment, and emsdk:
+
+```bash
+python3 -m venv .tools/py && .tools/py/bin/pip install meson ninja
+git clone https://github.com/emscripten-core/emsdk .tools/emsdk
+.tools/emsdk/emsdk install 7.0.1 && .tools/emsdk/emsdk activate 7.0.1
+```
+
+## FFmpeg and the codecs, per target
+
+```bash
+node build/build.mjs <target> [--profile standard|min|full] [--license lgpl|gpl] [--clean] [--jobs N]
+```
+
+| Targets | |
+| --- | --- |
+| `macos-arm64` `macos-x64` | VideoToolbox, AudioToolbox |
+| `ios-arm64` `ios-sim-arm64` `ios-sim-x64` | VideoToolbox |
+| `android-arm64` `android-arm` `android-x64` `android-x86` | MediaCodec, API 24+ |
+| `wasm-mt` `wasm-st` | threaded / single-threaded WebAssembly, SIMD128 |
+| `linux-x64` `linux-arm64` `win-x64` | built on that platform |
+
+Output goes to `.build/<target>/`:
+
+| Path | What |
+| --- | --- |
+| `.build/<target>/prefix/` | the codec libraries |
+| `.build/<target>/ffmpeg-<profile>[-gpl]/` | FFmpeg |
+| `build.json` | the versions and flags used; it ends up in `capabilities().build` |
+
+Finished steps are cached; `--clean` starts over.
+
+### Profiles
+
+A profile lists the demuxers, muxers, decoders, encoders, filters, parsers, bitstream
+filters and protocols to compile in.
+
+| Profile | |
+| --- | --- |
+| `standard` | what the packages ship (`build/profiles/standard.json`) |
+| `min` | a small audio-and-H.264 build (`build/profiles/min.json`) |
+| `full` | everything FFmpeg and the codec libraries offer |
+
+To change the codec set, copy one to `build/profiles/<name>.json`, edit it and pass
+`--profile <name>`; check the result with
+[`capabilities()`](/reference/capabilities/#capabilities).
+
+### A GPL build
+
+`--license gpl` adds `--enable-gpl`, which turns on FFmpeg's GPL-only filters. Anything
+shipping that build is GPL. See [Licensing](/licensing/).
+
+## The bindings
+
+```bash
+cd packages/node && pnpm build:native && pnpm build && pnpm test     # Node.js addon
+cd packages/wasm && pnpm build:native && pnpm build && pnpm test     # WebAssembly, both variants
+```
+
+In Node.js, set `FFMPEG_BINDINGS_ADDON` to the path of your addon to use it instead of
+the prebuilt one. The WebAssembly build writes `ffb-mt.mjs`, `ffb-st.mjs` and their
+`.wasm` files to `packages/wasm/wasm/`.
+
+### React Native
+
+The package ships prebuilt static libraries. To build them:
+
+```bash
+node build/build.mjs ios-arm64 && node build/build.mjs ios-sim-arm64 && node build/build.mjs ios-sim-x64
+node build/build.mjs android-arm64 && node build/build.mjs android-arm && node build/build.mjs android-x64 && node build/build.mjs android-x86
+cd packages/react-native
+npm run codegen     # nitrogen: regenerate the native bindings from src/specs
+npm run prebuilt    # → prebuilt/FFmpegBindingsCore.xcframework, prebuilt/android/<abi>/
+```
+
+### The `ffb` CLI
+
+The C++ core also builds a small CLI for poking at it:
+
+```bash
+cmake -S core -B .build/core-macos -G Ninja -DCMAKE_BUILD_TYPE=Release && ninja -C .build/core-macos
+.build/core-macos/ffb probe fixtures/media/h264-aac.mp4
+.build/core-macos/ffb transcode in.mov -o out.mp4 --opts '{"video":{"codec":"h264","maxSize":1280}}'
+```
+
+`--opts` takes the same options as the TypeScript API, as JSON: the core reads the
+same shapes.
+
+## Linux, in Docker
+
+```bash
+scripts/linux-docker.sh [glibc|musl]
+```
+
+builds FFmpeg and the addon in a Node.js container for this machine's architecture,
+runs the conformance suite there and copies the addon into
+`packages/node/npm/linux-<arch>[-musl]/`.
+
+## Tests
+
+`conformance/suite.ts` is one suite every engine runs against the media in
+`fixtures/media` (regenerate them with `fixtures/generate.sh`, which needs an `ffmpeg`
+CLI):
+
+- the Node.js engine runs it with vitest;
+- the WebAssembly engine runs it under Node.js for both builds, and in Chromium, Firefox
+  and WebKit (`pnpm test:browser` in `packages/wasm`);
+- React Native runs it inside the example app (`examples/react-native`) on the iOS
+  simulator and an Android emulator.
+
+The [benchmarks](/benchmarks/) have their own scripts in `bench/`.
+
+## This documentation site
+
+The site is an [Astro Starlight](https://starlight.astro.build) project in `website/`.
+Its API reference is generated from the package sources, and every code sample is a
+file in `website/src/snippets/` that is typechecked against them.
+
+<Steps>
+
+1. Build the packages it uses. The WebAssembly package needs its modules in
+   `packages/wasm/wasm/` (from `pnpm build:native` in `packages/wasm`, above):
+
+   ```bash
+   (cd packages/shared && pnpm build) && (cd packages/wasm && pnpm build)
+   ```
+
+2. Work on it with a dev server on port 4400 (cross-origin isolated, so the playground
+   runs threaded):
+
+   ```bash
+   pnpm docs:dev
+   ```
+
+3. Check and build:
+
+   ```bash
+   pnpm docs:check      # typecheck the snippets, check the reference covers every export
+   pnpm docs:build      # static site in website/dist, links validated
+   pnpm docs:preview    # serve the build
+   ```
+
+</Steps>
+
+The output is static: deploy `website/dist` to any static host. It includes a `_headers`
+file for Cloudflare Pages and Netlify and registers coi-serviceworker on the playground
+elsewhere ([Browser threads and isolation](/guides/browser-threads/)).
+
+<Aside type="note">
+  Sources of FFmpeg and the codec libraries are pinned in `build/sources.json`; the patches
+  applied to them are in `build/patches.mjs`.
+</Aside>

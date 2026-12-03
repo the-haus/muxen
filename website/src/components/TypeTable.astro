@@ -1,0 +1,82 @@
+---
+// One declaration of the packages, rendered from its TypeScript source:
+// fields, their types (linked), docs and defaults. See src/lib/api-model.mjs.
+import { decl } from "../lib/api-model.mjs";
+import { NOTES } from "../lib/api-notes.mjs";
+import { docHtml, escapeHtml, linkTypes } from "../lib/render.mjs";
+
+interface Props {
+  /** A declaration name; `pkg:name` for a name more than one package declares. */
+  name: string;
+  /** Hide the declaration's own comment (when the page already says it). */
+  hideDoc?: boolean;
+}
+
+const { name, hideDoc = false } = Astro.props;
+const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL : import.meta.env.BASE_URL + "/";
+const d = decl(name);
+const PKG: Record<string, string> = {
+  shared: "every engine",
+  wasm: "@ffmpeg-bindings/wasm",
+  node: "@ffmpeg-bindings/node",
+  "react-native": "@ffmpeg-bindings/react-native",
+};
+const kindLabel = { interface: "interface", type: "type", class: "class", function: "function", const: "const", method: "function" }[d.kind];
+const fieldDoc = (owner: string, m: { name: string; doc: string }) => m.doc || NOTES[`${owner}.${m.name}`] || "";
+
+type M = { name: string; optional: boolean; readonly: boolean; type: string; doc: string; defaultValue: string | null; method: boolean; children?: M[] };
+const fields = d.members as M[];
+const sig = (m: M) => (m.method ? m.type.replace(/^\(/, "(").replace(/\) => /, "): ") : m.type);
+---
+<div class="ffb-api not-content" data-api={d.name}>
+  <div class="ffb-api-head">
+    <span class="kind">{kindLabel}</span>
+    {d.kind === "function" || d.kind === "method" ? (
+      <code class="name" set:html={linkTypes(d.signature, base, d.name)} />
+    ) : (
+      <span class="name">{d.name}</span>
+    )}
+    {d.extends.length > 0 && (
+      <span class="extends">extends <code set:html={linkTypes(d.extends.join(", "), base, d.name)} /></span>
+    )}
+    <span class="extends" style="margin-left:auto">{PKG[d.pkg]}</span>
+  </div>
+  {!hideDoc && d.doc && <div class="ffb-api-doc" set:html={docHtml(d.doc, base)} />}
+  {d.kind === "type" && (
+    <pre class="ffb-api-alias" set:html={`type ${escapeHtml(d.name)} =${d.typeText.startsWith("\n") || d.typeText.startsWith("|") ? "\n  " : " "}${linkTypes(d.typeText, base, d.name)};`} />
+  )}
+  {d.kind === "const" && d.members.length === 0 && (
+    <pre class="ffb-api-alias" set:html={linkTypes(d.source.replace(/^export /, ""), base, d.name)} />
+  )}
+  {fields.length > 0 && (
+    <ul class="ffb-fields">
+      {fields.map((m) => (
+        <li class="ffb-field" id={`${d.name.toLowerCase()}-${m.name.toLowerCase()}`}>
+          <div class="ffb-field-sig">
+            <span class="fname">{m.readonly ? "readonly " : ""}{m.name}{m.method ? "" : m.optional ? "?" : ""}</span>
+            {d.kind === "const" ? null : <span class="ftype" set:html={linkTypes(sig(m), base, d.name)} />}
+            {d.kind !== "const" && !m.optional && !m.method && d.kind === "interface" && /Options$|Limits|Segment|WasmConfig/.test(d.name) && (
+              <span class="ffb-pill req">required</span>
+            )}
+            {m.defaultValue && <span class="ffb-pill def" title="default">= {m.defaultValue.replace(/`/g, "")}</span>}
+          </div>
+          {fieldDoc(d.name, m) && <div class="ffb-field-doc" set:html={docHtml(fieldDoc(d.name, m), base)} />}
+          {d.kind === "const" && <pre class="ffb-api-alias" style="padding-left:0" set:html={linkTypes(m.type, base)} />}
+          {m.children && (
+            <ul class="ffb-fields" style="margin:0.4rem 0 0 1rem;border-left:2px solid var(--ffb-border)">
+              {m.children.map((c) => (
+                <li class="ffb-field" style="border-top:none;padding:0.25rem 0.75rem">
+                  <div class="ffb-field-sig">
+                    <span class="fname">{c.name}</span>
+                    <span class="ftype" set:html={linkTypes(c.type, base)} />
+                  </div>
+                  {c.doc && <div class="ffb-field-doc" set:html={docHtml(c.doc, base)} />}
+                </li>
+              ))}
+            </ul>
+          )}
+        </li>
+      ))}
+    </ul>
+  )}
+</div>

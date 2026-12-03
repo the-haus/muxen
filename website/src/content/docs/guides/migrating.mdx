@@ -1,0 +1,164 @@
+---
+title: Migrating
+description: Move from fluent-ffmpeg, ffmpeg.wasm or the ffmpeg command line to ffmpeg-bindings, with a table of common CLI commands and their API calls.
+---
+
+import { Aside } from "@astrojs/starlight/components";
+import Snippet from "../../../components/Snippet.astro";
+
+ffmpeg-bindings is FFmpeg as a library: options are typed objects, results are objects,
+and errors are typed classes. There is no command line to build and no stderr to parse.
+This page maps what you have to what you write now.
+
+## From fluent-ffmpeg
+
+fluent-ffmpeg builds a command line and spawns the `ffmpeg` binary for every job. Here
+there's no binary to install or find on `PATH`, no process per job (a probe takes
+~2 ms in Node.js, the CLI ~33 ms), and the chain of setters becomes one options object.
+Events become a promise and callbacks.
+
+<Snippet file="node/migrating-fluent.ts" />
+
+| fluent-ffmpeg | ffmpeg-bindings |
+| --- | --- |
+| `ffmpeg(path)`, `.input(path)` | the first argument: a path, URL, bytes or stream ([`InputSource`](/reference/io/#inputsource)) |
+| `.save(path)`, `.output(path)` | `output: path` |
+| `.pipe(stream)` | `output: stream` (a Node `Writable`, a `WritableStream` or `{ write }`) |
+| `.format("mp4")` | `format: "mp4"` |
+| `.videoCodec("libx264")` | `video: { codec: "h264" }`, or `encoder` for a specific encoder |
+| `.audioCodec("libopus")` | `audio: { codec: "opus" }` |
+| `.size("?x720")` | `video: { height: 720 }`; `maxSize`/`maxHeight` to only ever shrink |
+| `.size("1280x720").autopad()` | `video: { width: 1280, height: 720, fit: "contain" }` |
+| `.videoBitrate("1000k")` | `video: { bitrate: 1_000_000 }` |
+| `.audioBitrate("128k")` | `audio: { bitrate: 128_000 }` |
+| `.fps(30)` | `video: { fps: 30 }` |
+| `.audioChannels(1)`, `.audioFrequency(16000)` | `audio: { channels: 1, sampleRate: 16000 }` |
+| `.noAudio()`, `.noVideo()` | `audio: false`, `video: false` |
+| `.setStartTime(5)`, `.setDuration(10)` | `start: 5`, `duration: 10` |
+| `.videoFilters("hflip")`, `.audioFilters("…")` | `video: { filter: "hflip" }`, `audio: { filter: "…" }` |
+| `.outputOptions("-movflags +faststart")` | nothing: `faststart` is on by default |
+| `.mergeToFile(out)` with several inputs | [`concat([a, b, c], { output })`](/reference/transcode/#concat) |
+| `.screenshots({ count: 4 })` | [`thumbnails(input, { count: 4 })`](/reference/thumbnail/#thumbnail) |
+| `ffmpeg.ffprobe(path, cb)` | [`await probe(path)`](/reference/probe/#probe) |
+| `.on("progress", p => p.percent)` | `onProgress: p => p.ratio` (0–1, not a percentage) |
+| `.on("end")`, `.on("error")` | the promise resolves or rejects with a [typed error](/reference/errors/#ffmpegerror) |
+| `.on("stderr", line)` | `onLog: ({ level, message })` with `logLevel` |
+| `.kill()` | `signal` from an `AbortController`, then `abort()` |
+
+## From ffmpeg.wasm
+
+ffmpeg.wasm runs the FFmpeg command line inside WebAssembly with an in-memory file
+system: you copy the input in, run arguments, and copy the output out.
+
+<Snippet file="web/migrating-ffmpegwasm.ts" />
+
+| ffmpeg.wasm | ffmpeg-bindings |
+| --- | --- |
+| `await ffmpeg.load()` | nothing, or [`preload()`](/reference/engines/#preload) to compile early |
+| `ffmpeg.writeFile(name, await fetchFile(file))` | pass the `File` itself: it's read in slices from the worker, never copied whole |
+| `ffmpeg.exec([...args])` | [`transcode`](/reference/transcode/#transcode), [`thumbnail`](/reference/thumbnail/#thumbnail), [`probe`](/reference/probe/#probe)… with typed options |
+| `ffmpeg.readFile(name)` | `result.data`, or an `output` stream or OPFS file handle |
+| `ffmpeg.on("progress", …)` | `onProgress` |
+| `ffmpeg.on("log", …)` | `onLog` |
+| `ffmpeg.terminate()` | [`terminate()`](/reference/engines/#terminate), or abort one job with its `signal` |
+| `@ffmpeg/core-mt` plus `-threads` | automatic: the threaded build on cross-origin isolated pages |
+
+The differences that matter in practice, measured on the same page with the same
+5 s 720p clip ([benchmarks](/benchmarks/), ffmpeg.wasm 0.12.10 with FFmpeg 5.1):
+
+- **No copy in and out.** ffmpeg.wasm needs the whole input copied into its file system
+  first; a 4 GB `File` here costs a few megabytes, and a probe reads only the header.
+- **Faster to start**: 61 ms against 187 ms with threads, 47 ms against 86 ms single-threaded.
+- **Faster jobs**: a 320 px JPEG thumbnail in 32 ms against 64 ms (threads); 360p H.264 + AAC
+  in 239 ms against 313 ms (threads) and 880 ms against 1225 ms (single thread).
+- **VP9 + Opus works**: 482 ms with threads; in ffmpeg.wasm it fails with
+  `RuntimeError: memory access out of bounds`.
+- **Threads without arguments.** ffmpeg.wasm's threaded core needs explicit `-threads`, or
+  its video encodes never finish.
+- **H.264 is OpenH264** (LGPL build) here, x264 in ffmpeg.wasm (GPL). See [Licensing](/licensing/).
+
+Cross-origin isolation works the same way for both: see
+[Browser threads and isolation](/guides/browser-threads/).
+
+## From the ffmpeg command line
+
+The common commands and the calls that do the same. `input` is any
+[`InputSource`](/reference/io/#inputsource); in the browser, leave out `output` to get
+`result.data`.
+
+| ffmpeg / ffprobe | ffmpeg-bindings |
+| --- | --- |
+| `ffprobe -show_format -show_streams -of json in.mp4` | `probe(input)` |
+| `ffmpeg -i in.mov -c copy out.mp4` | `remux(input, { output: "out.mp4" })` |
+| `-ss 10 -to 20 -c copy` | `trim(input, { start: 10, end: 20, exact: false })` (from the keyframe before 10 s) |
+| `-ss 10 -to 20` (re-encoded) | `trim(input, { start: 10, end: 20 })` (frame-exact) |
+| `-t 5` | `duration: 5` |
+| `-vf scale=-2:720` | `video: { height: 720 }`, or `maxHeight: 720` to never enlarge |
+| `-vf "scale=1280:720:force_original_aspect_ratio=decrease"` | `video: { maxWidth: 1280, maxHeight: 720 }` (never enlarges) |
+| `-c:v libx264 -crf 23` | `video: { codec: "h264", quality: 70 }`: `quality` is 0–100 (default 70) on every encoder; `crf` passes the encoder's own factor where it has one (x264, libvpx, SVT-AV1) |
+| `-b:v 2M -maxrate 3M` | `video: { bitrate: 2_000_000, maxBitrate: 3_000_000 }` |
+| `-preset veryfast` | `video: { preset: "fastest" }` (its own five-step scale, mapped per encoder) |
+| `-c:v h264_videotoolbox` | `video: { codec: "h264", hardware: "require" }`, or `encoder: "h264_videotoolbox"` |
+| `-r 30` | `video: { fps: 30 }`; `maxFps: 30` to only cap it |
+| `-pix_fmt yuv420p` | `video: { pixelFormat: "yuv420p" }` |
+| `-g 60` (frames) | `video: { keyframeInterval: 2 }` (seconds) |
+| `-profile:v high` | `video: { profile: "high" }` |
+| `-x264-params …`, any encoder option | `video: { options: { … } }`, `audio: { options: { … } }` |
+| `-vf hflip` | `video: { filter: "hflip" }` |
+| `-an` / `-vn` | `audio: false` / `video: false` (or `extractAudio(input)`) |
+| `-c:a libopus -b:a 64k` | `audio: { codec: "opus", bitrate: 64_000 }` |
+| `-ac 1 -ar 16000` | `audio: { channels: 1, sampleRate: 16000 }` |
+| `-af volume=0.5` | `audio: { volume: 0.5 }` |
+| `-af loudnorm` | `audio: { normalize: true }` (−16 LUFS, EBU R128) |
+| `-map 0:a:1` | `audio: { stream: n }`, where `n` is the stream's `index` from `probe` |
+| `-c:s copy` | `subtitles: true` |
+| `-movflags +faststart` | the default (`faststart: true`) |
+| `-map_metadata -1` | `metadata: "strip"` |
+| `-metadata title="New"` | `metadata: { title: "New" }` (null removes a tag) |
+| `-f concat -i list.txt`, or the `concat` filter | `concat([a, b, c], { output })`: different sizes, codecs and rates are fine |
+| `-ss 1 -i in.mp4 -frames:v 1 thumb.jpg` | `thumbnail(input, { at: 1 })` |
+| `-vf fps=1/10 thumb%03d.jpg` | `thumbnails(input, { times: [0, 10, 20] })`, or `{ count: 8 }` evenly spaced |
+| `-vf "fps=12,scale=480:-1,split…palettegen…paletteuse"` | `transcode(input, { format: "gif", video: { width: 480, fps: 12 } })` (palette per clip) |
+| `-f rawvideo -pix_fmt rgba pipe:1` | `for await (const f of frames(input, { pixelFormat: "rgba" }))` |
+| `-f f32le -ac 1 -ar 16000 pipe:1` | `for await (const c of samples(input, { channels: 1, sampleRate: 16000 }))` |
+| `-filter_complex showwavespic` | `waveform(input, { buckets })`: numbers to draw yourself |
+| `-f mp4 -movflags frag_keyframe+empty_moov pipe:1` | `output: stream`: MP4 to a sink that can't seek is fragmented automatically |
+| `-threads 4` | `threads: 4` |
+| `-hide_banner -loglevel error` | `logLevel: "error"` with `onLog` (nothing is printed) |
+
+Two full commands, side by side:
+
+<Snippet file="common/migrating-cli.ts" region="upload" />
+
+<Snippet file="common/migrating-cli.ts" region="concat" />
+
+### Defaults that differ from the CLI
+
+- **Rotation is applied.** Phone videos come out upright (`autoRotate`, default true).
+- **Copy when nothing changes.** With `codec` omitted, a stream that needs no change is
+  copied; the CLI re-encodes unless told `-c copy`.
+- **Codec per container.** H.264 for MP4/MOV/MKV, VP9 for WebM; AAC for MP4/M4A, Opus for
+  WebM/MKV/Ogg, MP3 for `.mp3`, PCM for WAV.
+- **Quality.** `quality` 0–100 (default 70) is mapped to each encoder's own scale; `bitrate`
+  overrides it.
+- **Joining.** `concat` scales and resamples later inputs to match the first, and fills
+  silence where an input has no audio.
+- **Keyframes** every 2 seconds by default.
+
+### What the typed API doesn't do
+
+- **One output per job.** Run several jobs (they can run at once) instead of one
+  command with several outputs.
+- **One video and one audio stream** are written, chosen with `stream`, plus subtitle
+  streams with `subtitles`. Arbitrary `-map` selections aren't covered.
+- **`filter` is a chain on one stream**, applied after rotation and before scaling;
+  graphs over several inputs or outputs (`-filter_complex`) aren't. A filter the build
+  doesn't have rejects with an `UnsupportedError`; check
+  [`capabilities()`](/reference/capabilities/#capabilities)`.filters`.
+- **No arbitrary arguments.** Encoder options go through `options`; there is no way to pass
+  other command-line arguments.
+
+<Aside type="tip">
+  Not sure an option exists? The [API reference](/reference/transcode/#transcodeoptions)
+  lists every field with its default, generated from the type definitions.
+</Aside>

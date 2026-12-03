@@ -69,6 +69,15 @@ audio; `segments` trims each input (one entry per input, in order).
 
 <Snippet file="common/ref-transcode.ts" region="concat" />
 
+### Filter graphs
+
+`transcode({ inputs, graph, … })` runs several inputs through one FFmpeg filter graph (the CLI's
+`-filter_complex`) into one output: overlays, mixes, cross-fades, edits. Input N of `inputs` is `[N:v]` and
+`[N:a]` in the graph; `map` picks the graph outputs that become the video and audio. The output is always
+encoded, so streams can't be copied.
+
+<Snippet file="common/ref-transcode.ts" region="graph" />
+
 ## Options
 
 ### TranscodeOptions
@@ -92,6 +101,14 @@ See [Untrusted uploads](/guides/untrusted-uploads/).
 ### Segment
 
 <TypeTable name="Segment" />
+
+### GraphTranscodeOptions
+
+<TypeTable name="GraphTranscodeOptions" />
+
+### GraphInput
+
+<TypeTable name="GraphInput" />
 
 ## Result
 

@@ -33,6 +33,11 @@ Windows isn't built yet. The same conformance suite
 picks the engine through export conditions. Or depend on the engine package directly:
 they all export the same API. See [Getting started](/start/).
 
+### Why isn't there a `muxen` package on npm?
+
+npm doesn't allow the unscoped name `muxen`: it's too close to existing package names. Every
+Muxen package lives under the `@muxen` scope, and `@muxen/media` is the one to start with.
+
 ### How big is it?
 
 The WebAssembly modules are ~4.9 MB gzipped each. A page loads only the one it uses

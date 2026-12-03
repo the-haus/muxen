@@ -4,9 +4,9 @@
 import Icon from "../ui/Icon.astro";
 
 const PLATFORMS = [
-  { id: "node", label: "Node.js", icon: "node", pkgs: "muxen @muxen/node" },
-  { id: "web", label: "Browsers", icon: "browser", pkgs: "muxen @muxen/web" },
-  { id: "rn", label: "React Native", icon: "phone", pkgs: "muxen @muxen/react-native react-native-nitro-modules" },
+  { id: "node", label: "Node.js", icon: "node", pkgs: "@muxen/media @muxen/node" },
+  { id: "web", label: "Browsers", icon: "browser", pkgs: "@muxen/media @muxen/web" },
+  { id: "rn", label: "React Native", icon: "phone", pkgs: "@muxen/media @muxen/react-native react-native-nitro-modules" },
 ] as const;
 const PMS = { npm: "npm install", pnpm: "pnpm add", yarn: "yarn add" } as const;
 ---

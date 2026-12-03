@@ -137,6 +137,14 @@ Result probe(Job& job, const Input& input, const std::string& options) {
   int64_t size = fmt->pb ? avio_size(fmt->pb) : -1;
   format["size"] = size >= 0 ? json(size) : json(nullptr);
   format["tags"] = tags(fmt->metadata);
+  if (std::string(fmt->iformat->name) == "ogg") {
+    // Ogg keeps its comments (title, artist…) on each stream: the main one's are the file's.
+    int main = in.bestStream(AVMEDIA_TYPE_AUDIO);
+    if (main < 0) main = in.bestStream(AVMEDIA_TYPE_VIDEO);
+    if (main >= 0)
+      for (auto& [k, v] : tags(fmt->streams[main]->metadata).items())
+        if (!format["tags"].contains(k)) format["tags"][k] = v;
+  }
 
   json streams = json::array();
   for (unsigned i = 0; i < fmt->nb_streams; i++) streams.push_back(describeStream(fmt, fmt->streams[i]));
@@ -155,6 +163,8 @@ Result probe(Job& job, const Input& input, const std::string& options) {
   r["duration"] = format["duration"];
   int v = in.bestStream(AVMEDIA_TYPE_VIDEO);
   int a = in.bestStream(AVMEDIA_TYPE_AUDIO);
+  // A cover picture is not the video.
+  if (v >= 0 && (fmt->streams[v]->disposition & AV_DISPOSITION_ATTACHED_PIC)) v = -1;
   r["video"] = v >= 0 ? streams[v] : json(nullptr);
   r["audio"] = a >= 0 ? streams[a] : json(nullptr);
   r["streams"] = std::move(streams);

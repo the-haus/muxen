@@ -87,6 +87,7 @@ struct Options {
   VideoOpts video;
   AudioOpts audio;
   bool subtitles = false;
+  bool subtitlesConvert = false;  // true: text subtitles the container can't hold are converted; "copy": copied only
   std::vector<Segment> segments;
   std::string metadataMode = "keep";
   json metadata = json::object();
@@ -168,7 +169,10 @@ Options parse(const json& o, size_t inputCount) {
     } else if (!a->is_null()) throw Error(Code::InvalidArgument, "audio must be false, a codec name or an object");
   }
   auto s = o.find("subtitles");
-  if (s != o.end() && !s->is_null()) opt.subtitles = s->is_boolean() ? s->get<bool>() : s->is_string() && s->get<std::string>() == "copy";
+  if (s != o.end() && !s->is_null()) {
+    opt.subtitles = s->is_boolean() ? s->get<bool>() : s->is_string() && s->get<std::string>() == "copy";
+    opt.subtitlesConvert = s->is_boolean() && s->get<bool>();
+  }
 
   opt.segments.resize(inputCount);
   if (o.contains("segments") && o["segments"].is_array()) {
@@ -418,6 +422,14 @@ class Engine {
   OutVideo video_;
   OutAudio audio_;
   std::vector<std::pair<int, AVStream*>> subtitleCopies_;  // input index → out stream
+  // Text subtitles converted to the container's text format (mov_text ↔ SubRip/WebVTT).
+  struct SubtitleConversion {
+    int input;
+    AVStream* st;
+    CodecPtr dec, enc;
+  };
+  std::vector<SubtitleConversion> subtitleConversions_;
+  void convertSubtitle(SubtitleConversion& c, AVPacket* pkt, double cut, std::optional<double> stop);
   int64_t offsetUs_ = 0;          // where the current segment starts in the output
   int64_t segmentEndUs_ = 0;      // furthest end written in this segment
   double totalDuration_ = 0;
@@ -1105,6 +1117,40 @@ void Engine::sendAudio(bool flush) {
   }
 }
 
+// A text subtitle, decoded and encoded again in the output's format, its
+// times shifted like the rest of the segment and clipped to the trim.
+void Engine::convertSubtitle(SubtitleConversion& c, AVPacket* pkt, double cut, std::optional<double> stop) {
+  AVSubtitle sub{};
+  int got = 0;
+  JobScope scope(job_);
+  if (avcodec_decode_subtitle2(c.dec.get(), &sub, &got, pkt) < 0 || !got) return;
+  struct Free { AVSubtitle* s; ~Free() { avsubtitle_free(s); } } freeSub{&sub};
+  if (sub.pts == AV_NOPTS_VALUE) return;
+  int64_t startUs = sub.pts + int64_t(sub.start_display_time) * 1000;
+  int64_t endUs = sub.end_display_time > sub.start_display_time ? sub.pts + int64_t(sub.end_display_time) * 1000
+                  : pkt->duration > 0 ? startUs + av_rescale_q(pkt->duration, c.dec->pkt_timebase, AV_TIME_BASE_Q)
+                                      : startUs + 2 * AV_TIME_BASE;
+  int64_t cutUs = static_cast<int64_t>(cut * AV_TIME_BASE);
+  if (stop) endUs = std::min(endUs, static_cast<int64_t>(*stop * AV_TIME_BASE));
+  startUs = std::max(startUs, cutUs);
+  if (endUs <= startUs) return;
+  sub.pts = startUs - cutUs;
+  sub.start_display_time = 0;
+  sub.end_display_time = static_cast<uint32_t>((endUs - startUs) / 1000);
+  std::vector<uint8_t> buf(1 << 16);
+  int n = avcodec_encode_subtitle(c.enc.get(), buf.data(), static_cast<int>(buf.size()), &sub);
+  if (n <= 0) {
+    job_.log(AV_LOG_WARNING, "ffb: skipped a subtitle that couldn't be converted");
+    return;
+  }
+  PacketPtr out = makePacket();
+  check(job_, av_new_packet(out.get(), n), Code::Internal, "subtitle");
+  std::memcpy(out->data, buf.data(), n);
+  out->pts = out->dts = sub.pts;
+  out->duration = int64_t(sub.end_display_time) * 1000;
+  write(out.get(), c.st, AV_TIME_BASE_Q);
+}
+
 // -- one input -------------------------------------------------------------------
 
 void Engine::runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const Segment& seg) {
@@ -1246,15 +1292,19 @@ void Engine::runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const S
         if (std::isfinite(end)) segmentEndUs_ = std::max(segmentEndUs_, static_cast<int64_t>(end * AV_TIME_BASE) + offsetUs);
         write(pkt, isV ? video_.st : audio_.st, st->time_base);
       }
-    } else {
+    } else if (index == 0) {
       for (size_t i = 0; i < subtitleCopies_.size(); i++) {
-        if (subtitleCopies_[i].first == pkt->stream_index && index == 0) {
+        if (subtitleCopies_[i].first == pkt->stream_index) {
+          double t = toSeconds(pkt->pts, st->time_base);
+          if (stop && std::isfinite(t) && t >= *stop) continue;  // past the end of the trim
           int64_t shift = av_rescale_q(static_cast<int64_t>(cut * AV_TIME_BASE), AV_TIME_BASE_Q, st->time_base);
           if (pkt->pts != AV_NOPTS_VALUE) pkt->pts -= shift;
           if (pkt->dts != AV_NOPTS_VALUE) pkt->dts -= shift;
           if (pkt->pts == AV_NOPTS_VALUE || pkt->pts >= 0) write(pkt, subtitleCopies_[i].second, st->time_base);
         }
       }
+      for (auto& c : subtitleConversions_)
+        if (c.input == pkt->stream_index) convertSubtitle(c, pkt, cut, stop);
     }
     av_packet_unref(pkt);
   }
@@ -1303,11 +1353,24 @@ Result Engine::run() {
   int aIdx = opt_.audio.enabled && of->audio_codec != AV_CODEC_ID_NONE ? first.bestStream(AVMEDIA_TYPE_AUDIO, opt_.audio.stream) : -1;
   // An image or GIF muxer has no audio_codec; an audio-only container no video.
   if (std::string(of->name) == "image2" || std::string(of->name) == "image2pipe") aIdx = -1;
-  if (opt_.video.stream >= 0 && vIdx < 0) throw Error(Code::NoStream, "stream " + std::to_string(opt_.video.stream) + " is not a video stream");
+  // A cover picture (album art) is not a video: it's copied as the output's
+  // cover where the container has one (MP4/MOV/M4A, MP3, FLAC), else dropped.
+  int coverIdx = -1;
+  bool coverOnly = false;
+  if (vIdx >= 0 && (first.fmt->streams[vIdx]->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
+    const std::string& vc = opt_.video.codec;
+    if (!vc.empty() && vc != "copy")
+      throw Error(Code::NoStream, "the input has no video, only a cover picture (use thumbnail() to get it)");
+    std::string n = of->name;
+    if (!multi && (isMovFamily(of) || n == "mp3" || n == "flac")) coverIdx = vIdx;
+    vIdx = -1;
+    coverOnly = true;
+  }
+  if (opt_.video.stream >= 0 && vIdx < 0 && !coverOnly) throw Error(Code::NoStream, "stream " + std::to_string(opt_.video.stream) + " is not a video stream");
   if (opt_.audio.stream >= 0 && aIdx < 0) throw Error(Code::NoStream, "stream " + std::to_string(opt_.audio.stream) + " is not an audio stream");
-  if (opt_.video.explicitlyRequested && opt_.video.enabled && vIdx < 0 && of->video_codec != AV_CODEC_ID_NONE)
+  if (opt_.video.explicitlyRequested && opt_.video.enabled && vIdx < 0 && !coverOnly && of->video_codec != AV_CODEC_ID_NONE)
     throw Error(Code::NoStream, "the input has no video");
-  if (vIdx < 0 && aIdx < 0) throw Error(Code::NoStream, "nothing to write: the input has no video or audio this format can hold");
+  if (vIdx < 0 && aIdx < 0 && coverIdx < 0) throw Error(Code::NoStream, "nothing to write: the input has no video or audio this format can hold");
 
   if (vIdx >= 0) {
     AVStream* st = first.fmt->streams[vIdx];
@@ -1316,10 +1379,49 @@ Result Engine::run() {
     planVideo(first, vIdx, opt_.segments[0], multi);
   }
   if (aIdx >= 0) planAudio(first, aIdx, opt_.segments[0], multi);
+  AVStream* coverOut = nullptr;
+  if (coverIdx >= 0 && first.fmt->streams[coverIdx]->attached_pic.size > 0) {
+    AVStream* ist = first.fmt->streams[coverIdx];
+    coverOut = avformat_new_stream(out_->fmt, nullptr);
+    check(job_, avcodec_parameters_copy(coverOut->codecpar, ist->codecpar), Code::Internal, "copy the cover");
+    coverOut->codecpar->codec_tag = 0;
+    coverOut->disposition = AV_DISPOSITION_ATTACHED_PIC;
+    coverOut->time_base = ist->time_base;
+    if (opt_.metadataMode != "strip") av_dict_copy(&coverOut->metadata, ist->metadata, 0);
+  }
   if (opt_.subtitles && !multi) {
     for (unsigned i = 0; i < first.fmt->nb_streams; i++) {
       AVStream* st = first.fmt->streams[i];
-      if (st->codecpar->codec_type != AVMEDIA_TYPE_SUBTITLE || !muxerTakes(of, st->codecpar->codec_id)) continue;
+      if (st->codecpar->codec_type != AVMEDIA_TYPE_SUBTITLE) continue;
+      if (!muxerTakes(of, st->codecpar->codec_id)) {
+        // Text the container can't hold as is: convert it to its own text format.
+        const AVCodecDescriptor* d = avcodec_descriptor_get(st->codecpar->codec_id);
+        if (!opt_.subtitlesConvert || !d || !(d->props & AV_CODEC_PROP_TEXT_SUB)) continue;
+        std::string n = of->name;
+        AVCodecID target = isMovFamily(of) ? AV_CODEC_ID_MOV_TEXT : n == "webm" ? AV_CODEC_ID_WEBVTT
+                           : n == "matroska" ? AV_CODEC_ID_SUBRIP : of->subtitle_codec;
+        const AVCodec* ec = target != AV_CODEC_ID_NONE ? avcodec_find_encoder(target) : nullptr;
+        if (!ec || !muxerTakes(of, target)) continue;
+        SubtitleConversion conv{static_cast<int>(i), nullptr, openDecoder(job_, st), CodecPtr(avcodec_alloc_context3(ec))};
+        conv.enc->time_base = AV_TIME_BASE_Q;
+        if (conv.dec->subtitle_header_size > 0) {
+          conv.enc->subtitle_header = static_cast<uint8_t*>(av_mallocz(conv.dec->subtitle_header_size + 1));
+          if (!conv.enc->subtitle_header) throw Error(Code::Internal, "out of memory");
+          std::memcpy(conv.enc->subtitle_header, conv.dec->subtitle_header, conv.dec->subtitle_header_size);
+          conv.enc->subtitle_header_size = conv.dec->subtitle_header_size;
+        }
+        {
+          JobScope scope(job_);
+          if (avcodec_open2(conv.enc.get(), ec, nullptr) < 0) continue;
+        }
+        conv.st = avformat_new_stream(out_->fmt, nullptr);
+        check(job_, avcodec_parameters_from_context(conv.st->codecpar, conv.enc.get()), Code::Internal, "subtitle parameters");
+        conv.st->time_base = {1, 1000};
+        av_dict_copy(&conv.st->metadata, st->metadata, 0);
+        conv.st->disposition = st->disposition;
+        subtitleConversions_.push_back(std::move(conv));
+        continue;
+      }
       AVStream* ost = avformat_new_stream(out_->fmt, nullptr);
       avcodec_parameters_copy(ost->codecpar, st->codecpar);
       ost->codecpar->codec_tag = 0;
@@ -1341,11 +1443,47 @@ Result Engine::run() {
     if (auto* l = av_dict_get(first.fmt->streams[aIdx]->metadata, "language", nullptr, 0)) av_dict_set(&audio_.st->metadata, "language", l->value, 0);
   }
 
+  // Chapters (with "keep"): of a single input, shifted and clipped like its trim.
+  if (opt_.metadataMode != "strip" && !multi && first.fmt->nb_chapters > 0) {
+    double base = first.fmt->start_time != AV_NOPTS_VALUE ? static_cast<double>(first.fmt->start_time) / AV_TIME_BASE : 0;
+    const Segment& seg = opt_.segments[0];
+    double from = seg.start.value_or(0), to = seg.end.value_or(INFINITY);
+    for (unsigned i = 0; i < first.fmt->nb_chapters; i++) {
+      const AVChapter* c = first.fmt->chapters[i];
+      double s = toSeconds(c->start, c->time_base) - base, e = toSeconds(c->end, c->time_base) - base;
+      s = std::max(s, from);
+      e = std::min(e, to);
+      if (!std::isfinite(s) || !(e > s)) continue;
+      auto* ch = static_cast<AVChapter*>(av_mallocz(sizeof(AVChapter)));
+      if (!ch) throw Error(Code::Internal, "out of memory");
+      ch->id = c->id;
+      ch->time_base = {1, 1000};
+      ch->start = std::llround((s - from) * 1000);
+      ch->end = std::isfinite(e) ? std::llround((e - from) * 1000) : ch->start;
+      av_dict_copy(&ch->metadata, c->metadata, 0);
+      if (av_dynarray_add_nofree(&out_->fmt->chapters, reinterpret_cast<int*>(&out_->fmt->nb_chapters), ch) < 0) {
+        av_dict_free(&ch->metadata);
+        av_free(ch);
+        throw Error(Code::Internal, "out of memory");
+      }
+    }
+  }
+
   AVDictionary* muxOpts = nullptr;
   if (!opt_.faststart) av_dict_set(&muxOpts, "movflags", "", 0);
   meter_ = std::make_unique<ProgressMeter>(job_, totalDuration_);
   out_->writeHeader(&muxOpts);
   av_dict_free(&muxOpts);
+  if (coverOut) {
+    // The picture goes first: MP3 and FLAC hold the audio back until they have it.
+    PacketPtr pic = makePacket();
+    check(job_, av_packet_ref(pic.get(), &first.fmt->streams[coverIdx]->attached_pic), Code::Internal, "the cover");
+    pic->stream_index = coverOut->index;
+    pic->pts = pic->dts = 0;
+    pic->duration = 0;
+    JobScope scope(job_);
+    check(job_, av_write_frame(out_->fmt, pic.get()), Code::Io, "writing the cover");
+  }
 
   for (size_t i = 0; i < files.size(); i++) {
     InputFile& in = *files[i];

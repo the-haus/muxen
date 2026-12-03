@@ -60,14 +60,14 @@
     "@muxen/core": "workspace:*"
   },
   "optionalDependencies": {
-    "@muxen/node-darwin-arm64": "0.1.0",
-    "@muxen/node-darwin-x64": "0.1.0",
-    "@muxen/node-linux-arm64": "0.1.0",
-    "@muxen/node-linux-arm64-musl": "0.1.0",
-    "@muxen/node-linux-x64": "0.1.0",
-    "@muxen/node-linux-x64-musl": "0.1.0",
-    "@muxen/node-win32-arm64": "0.1.0",
-    "@muxen/node-win32-x64": "0.1.0"
+    "@muxen/node-darwin-arm64": "workspace:*",
+    "@muxen/node-darwin-x64": "workspace:*",
+    "@muxen/node-linux-arm64": "workspace:*",
+    "@muxen/node-linux-arm64-musl": "workspace:*",
+    "@muxen/node-linux-x64": "workspace:*",
+    "@muxen/node-linux-x64-musl": "workspace:*",
+    "@muxen/node-win32-arm64": "workspace:*",
+    "@muxen/node-win32-x64": "workspace:*"
   },
   "devDependencies": {
     "cmake-js": "^8.0.0",

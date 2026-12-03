@@ -196,6 +196,7 @@ class InputFile {
   struct Opaque;
 
  private:
+  void release();
   AVIOContext* avio_ = nullptr;
   std::shared_ptr<ByteSource> source_;
   std::unique_ptr<Opaque> opaque_;

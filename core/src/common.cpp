@@ -243,7 +243,7 @@ InputFile::InputFile(Job& j, const Input& input, bool findStreamInfo) : job(j) {
     opaque_ = std::make_unique<Opaque>(Opaque{&job, source_.get()});
     auto* buf = static_cast<uint8_t*>(av_malloc(kIoBuffer));
     bool seekable = source_->seekable();
-    avio_ = avio_alloc_context(buf, kIoBuffer, 0, opaque_.get(), readPacket, nullptr, seekable ? seekPacket : nullptr);
+    avio_ = buf ? avio_alloc_context(buf, kIoBuffer, 0, opaque_.get(), readPacket, nullptr, seekable ? seekPacket : nullptr) : nullptr;
     if (!avio_) {
       av_free(buf);
       avformat_free_context(fmt);
@@ -278,13 +278,21 @@ InputFile::InputFile(Job& j, const Input& input, bool findStreamInfo) : job(j) {
       throw Error(Code::InvalidInput, "not a media file FFmpeg can read (" + averrString(ret) + ")", ret);
     check(job, ret, Code::InvalidInput, "can't open the input");
   }
-  if (findStreamInfo) {
-    ret = avformat_find_stream_info(fmt, nullptr);
-    if (ret < 0) check(job, ret, Code::InvalidInput, "can't read the streams");
+  if (findStreamInfo) ret = avformat_find_stream_info(fmt, nullptr);
+  if (ret < 0) {
+    // The destructor doesn't run for a constructor that throws.
+    try {
+      check(job, ret, Code::InvalidInput, "can't read the streams");
+    } catch (...) {
+      release();
+      throw;
+    }
   }
 }
 
-InputFile::~InputFile() {
+InputFile::~InputFile() { release(); }
+
+void InputFile::release() {
   if (fmt) avformat_close_input(&fmt);
   if (avio_) {
     av_freep(&avio_->buffer);
@@ -394,6 +402,13 @@ static int64_t seekSink(void* o, int64_t offset, int whence) {
 }
 
 OutputFile::OutputFile(Job& j, const Output& output, const std::string& defaultFormat) : job(j) {
+  // The destructor doesn't run for a constructor that throws.
+  auto outOfMemory = [this](uint8_t* buf) {
+    av_free(buf);
+    avformat_free_context(fmt);
+    fmt = nullptr;
+    throw Error(Code::Internal, "out of memory");
+  };
   std::string name = output.format;
   const char* url = output.url.empty() ? nullptr : output.url.c_str();
   if (name.empty() && !url) name = defaultFormat;
@@ -421,7 +436,8 @@ OutputFile::OutputFile(Job& j, const Output& output, const std::string& defaultF
     opaque_->sink = output.sink.get();
     seekable_ = output.sink->seekable();
     auto* buf = static_cast<uint8_t*>(av_malloc(kIoBuffer));
-    avio_ = avio_alloc_context(buf, kIoBuffer, 1, opaque_.get(), nullptr, writeSink, seekable_ ? seekSink : nullptr);
+    avio_ = buf ? avio_alloc_context(buf, kIoBuffer, 1, opaque_.get(), nullptr, writeSink, seekable_ ? seekSink : nullptr) : nullptr;
+    if (!avio_) outOfMemory(buf);
     avio_->seekable = seekable_ ? AVIO_SEEKABLE_NORMAL : 0;
     fmt->pb = avio_;
   } else if (url) {
@@ -440,7 +456,8 @@ OutputFile::OutputFile(Job& j, const Output& output, const std::string& defaultF
     seekable_ = true;
     opaque_->mem.reserve(1 << 20);
     auto* buf = static_cast<uint8_t*>(av_malloc(kIoBuffer));
-    avio_ = avio_alloc_context(buf, kIoBuffer, 1, opaque_.get(), nullptr, writeMemory, seekMemory);
+    avio_ = buf ? avio_alloc_context(buf, kIoBuffer, 1, opaque_.get(), nullptr, writeMemory, seekMemory) : nullptr;
+    if (!avio_) outOfMemory(buf);
     avio_->seekable = AVIO_SEEKABLE_NORMAL;
     fmt->pb = avio_;
   }
@@ -721,6 +738,11 @@ Graph buildGraph(Job& job, const std::string& srcName, const std::string& srcArg
 
   AVFilterInOut* outputs = avfilter_inout_alloc();
   AVFilterInOut* inputs = avfilter_inout_alloc();
+  if (!outputs || !inputs) {
+    avfilter_inout_free(&inputs);
+    avfilter_inout_free(&outputs);
+    throw Error(Code::Internal, "out of memory");
+  }
   outputs->name = av_strdup("in");
   outputs->filter_ctx = g.src;
   outputs->pad_idx = 0;

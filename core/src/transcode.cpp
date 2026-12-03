@@ -435,6 +435,14 @@ class Engine {
   void sendFrame(AVCodecContext* enc, AVStream* st, AVFrame* frame, const char* what);
   void write(AVPacket* pkt, AVStream* st, AVRational from);
   void checkOutputLimit();
+  AVStream* newStream() {
+    AVStream* st = avformat_new_stream(out_->fmt, nullptr);
+    if (!st) throw Error(Code::Internal, "out of memory");
+    return st;
+  }
+  void fifoWrite(void** data, int n) {
+    if (av_audio_fifo_write(audio_.fifo, data, n) < n) throw Error(Code::Internal, "out of memory");
+  }
 
   std::mutex writeMutex_;  // the muxer and the meter: video packets come from the encoder thread
 #ifdef FFB_PIPELINE
@@ -461,7 +469,7 @@ void Engine::planVideo(InputFile& in, int vIdx, const Segment& seg, bool multi) 
     if (!muxerTakes(of, ist->codecpar->codec_id) && avformat_query_codec(of, ist->codecpar->codec_id, FF_COMPLIANCE_NORMAL) == 0)
       throw Error(Code::Unsupported, std::string("the ") + of->name + " format can't hold " + avcodec_get_name(ist->codecpar->codec_id) + " video");
     video_.copy = true;
-    video_.st = avformat_new_stream(out_->fmt, nullptr);
+    video_.st = newStream();
     check(job_, avcodec_parameters_copy(video_.st->codecpar, ist->codecpar), Code::Internal, "copy video parameters");
     video_.st->codecpar->codec_tag = 0;
     if (ist->codecpar->codec_id == AV_CODEC_ID_HEVC && isMovFamily(of)) video_.st->codecpar->codec_tag = MKTAG('h', 'v', 'c', '1');
@@ -499,7 +507,7 @@ void Engine::planAudio(InputFile& in, int aIdx, const Segment& seg, bool multi) 
   if (codec == "copy") {
     if (multi) throw Error(Code::InvalidArgument, "audio can't be copied when joining several inputs; give a codec");
     audio_.copy = true;
-    audio_.st = avformat_new_stream(out_->fmt, nullptr);
+    audio_.st = newStream();
     check(job_, avcodec_parameters_copy(audio_.st->codecpar, ist->codecpar), Code::Internal, "copy audio parameters");
     audio_.st->codecpar->codec_tag = 0;
     audio_.st->time_base = ist->time_base;
@@ -724,7 +732,7 @@ void Engine::openVideoEncoder(InputFile& in, AVStream* ist) {
     video_.height = h;
     video_.pixFmt = pf;
     video_.palette = pf == AV_PIX_FMT_PAL8;
-    video_.st = avformat_new_stream(out_->fmt, nullptr);
+    video_.st = newStream();
     check(job_, avcodec_parameters_from_context(video_.st->codecpar, video_.enc.get()), Code::Internal, "video parameters");
     if (video_.enc->codec_id == AV_CODEC_ID_HEVC && isMovFamily(of)) video_.st->codecpar->codec_tag = MKTAG('h', 'v', 'c', '1');
     video_.st->time_base = video_.enc->time_base;
@@ -813,7 +821,7 @@ void Engine::openAudioEncoder(AVStream* ist) {
   audio_.frameSize = (audio_.enc->codec->capabilities & AV_CODEC_CAP_VARIABLE_FRAME_SIZE) ? 0 : audio_.enc->frame_size;
   audio_.fifo = av_audio_fifo_alloc(sf, audio_.enc->ch_layout.nb_channels, std::max(audio_.frameSize, 1024) * 4);
   if (!audio_.fifo) throw Error(Code::Internal, "out of memory");
-  audio_.st = avformat_new_stream(out_->fmt, nullptr);
+  audio_.st = newStream();
   check(job_, avcodec_parameters_from_context(audio_.st->codecpar, audio_.enc.get()), Code::Internal, "audio parameters");
   audio_.st->time_base = audio_.enc->time_base;
 }
@@ -1013,9 +1021,9 @@ void Engine::queueAudio(AVFrame* frame, int64_t pts) {
     int nplanes = planar ? frame->ch_layout.nb_channels : 1;
     int stride = planar ? bps : bps * frame->ch_layout.nb_channels;
     for (int p = 0; p < nplanes; p++) planes[p] = frame->extended_data[p] + skip * stride;
-    av_audio_fifo_write(audio_.fifo, reinterpret_cast<void**>(planes.data()), n);
+    fifoWrite(reinterpret_cast<void**>(planes.data()), n);
   } else {
-    av_audio_fifo_write(audio_.fifo, reinterpret_cast<void**>(frame->extended_data), n);
+    fifoWrite(reinterpret_cast<void**>(frame->extended_data), n);
   }
   sendAudio(false);
 }
@@ -1033,7 +1041,7 @@ void Engine::padAudioTo(int64_t pts) {
     av_channel_layout_copy(&silent->ch_layout, &audio_.layout);
     check(job_, av_frame_get_buffer(silent.get(), 0), Code::Internal, "silence");
     av_samples_set_silence(silent->extended_data, 0, n, silent->ch_layout.nb_channels, audio_.sampleFmt);
-    av_audio_fifo_write(audio_.fifo, reinterpret_cast<void**>(silent->extended_data), n);
+    fifoWrite(reinterpret_cast<void**>(silent->extended_data), n);
     av_frame_unref(silent.get());
     missing -= n;
     sendAudio(false);
@@ -1285,8 +1293,8 @@ Result Engine::run() {
     for (unsigned i = 0; i < first.fmt->nb_streams; i++) {
       AVStream* st = first.fmt->streams[i];
       if (st->codecpar->codec_type != AVMEDIA_TYPE_SUBTITLE || !muxerTakes(of, st->codecpar->codec_id)) continue;
-      AVStream* ost = avformat_new_stream(out_->fmt, nullptr);
-      avcodec_parameters_copy(ost->codecpar, st->codecpar);
+      AVStream* ost = newStream();
+      check(job_, avcodec_parameters_copy(ost->codecpar, st->codecpar), Code::Internal, "copy subtitle parameters");
       ost->codecpar->codec_tag = 0;
       ost->time_base = st->time_base;
       av_dict_copy(&ost->metadata, st->metadata, 0);

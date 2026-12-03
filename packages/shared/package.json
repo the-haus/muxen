@@ -41,5 +41,8 @@
     "build": "tsup src/index.ts --format esm,cjs --sourcemap --clean && tsc -p tsconfig.json --emitDeclarationOnly",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --passWithNoTests"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

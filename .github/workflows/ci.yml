@@ -1,21 +1,27 @@
 # Builds FFmpeg and the bindings, and runs the conformance suite on every engine
-# that a hosted runner can run: Node.js (Linux, macOS) and WebAssembly (Node and
-# Chromium, Firefox, WebKit). React Native is tested with the example app.
+# that a hosted runner can run: Node.js (macOS arm64 and x64; Linux x64 and arm64,
+# glibc and musl) and WebAssembly (Node and Chromium, Firefox, WebKit). React
+# Native is tested with the example app; release.yml builds its prebuilt libraries.
 # On pushes to main it also deploys muxen.dev to Cloudflare Pages (the docs job).
+# release.yml calls this workflow and publishes what it built.
 name: Muxen CI
 on:
   push: { branches: [main] }
   pull_request:
+  workflow_call:
 
 jobs:
+  # The addon for each platform package (packages/node/npm/<npm>). Linux builds on
+  # Ubuntu 22.04, so the addon loads on glibc 2.35 and later.
   node:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, target: linux-x64 }
-          - { os: ubuntu-24.04-arm, target: linux-arm64 }
-          - { os: macos-15, target: macos-arm64 }
+          - { os: ubuntu-22.04, target: linux-x64, npm: linux-x64 }
+          - { os: ubuntu-22.04-arm, target: linux-arm64, npm: linux-arm64 }
+          - { os: macos-15, target: macos-arm64, npm: darwin-arm64 }
+          - { os: macos-15-intel, target: macos-x64, npm: darwin-x64 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -23,14 +29,16 @@ jobs:
         with: { node-version: 24 }
       - name: Tools
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build meson nasm pkg-config zlib1g-dev; fi
-          if [ "$RUNNER_OS" = macOS ]; then brew install ninja meson nasm pkg-config; fi
+          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -qq && sudo apt-get install -y -qq nasm pkg-config zlib1g-dev; fi
+          if [ "$RUNNER_OS" = macOS ]; then brew install nasm pkg-config; fi
+          python3 -m venv .tools/py && .tools/py/bin/pip install -q meson ninja
+          echo "$PWD/.tools/py/bin" >> "$GITHUB_PATH"
       - uses: actions/cache@v4
         with:
           path: |
             vendor
             .build/${{ matrix.target }}
-          key: ffmpeg-${{ matrix.target }}-${{ hashFiles('build/**', 'build/sources.json') }}
+          key: ffmpeg-${{ matrix.os }}-${{ matrix.target }}-${{ hashFiles('build/**', 'build/sources.json') }}
       - run: node scripts/fetch-vendor.mjs
       - run: node build/build.mjs ${{ matrix.target }}
       - run: corepack enable && pnpm install --frozen-lockfile
@@ -43,8 +51,34 @@ jobs:
           node scripts/stage.mjs
       - uses: actions/upload-artifact@v4
         with:
-          name: muxen-node-${{ matrix.target }}
-          path: packages/node/npm/*/muxen.node
+          name: muxen-node-${{ matrix.npm }}
+          path: packages/node/npm/${{ matrix.npm }}/muxen.node
+          if-no-files-found: error
+
+  # musl (Alpine): built and tested in a node:24-alpine container.
+  node-musl:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, npm: linux-x64-musl }
+          - { os: ubuntu-24.04-arm, npm: linux-arm64-musl }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/cache@v4
+        with:
+          path: vendor
+          key: vendor-${{ hashFiles('build/sources.json') }}
+      - run: node scripts/fetch-vendor.mjs
+      - run: scripts/linux-docker.sh musl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: muxen-node-${{ matrix.npm }}
+          path: packages/node/npm/${{ matrix.npm }}/muxen.node
+          if-no-files-found: error
 
   wasm:
     runs-on: ubuntu-24.04
@@ -77,6 +111,7 @@ jobs:
         with:
           name: muxen-wasm
           path: packages/web/wasm/muxen-*
+          if-no-files-found: error
 
   # Builds muxen.dev on every push and PR (broken links fail it) and deploys it to
   # Cloudflare Pages (Direct Upload project "muxen") on pushes to main. Cloudflare

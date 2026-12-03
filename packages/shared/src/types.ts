@@ -15,6 +15,8 @@
 /**
  * A point or length in time: seconds as a number (`12.5`), or a string —
  * `"1:02.5"` (m:ss), `"01:02:03.250"` (h:mm:ss), `"62.5"` or `"1500ms"`.
+ * Negative times and strings that aren't one of these are an
+ * `InvalidArgumentError`, never silently the default.
  */
 export type Time = number | string;
 
@@ -172,7 +174,10 @@ export interface ContainerInfo {
   bitRate: number | null;
   /** Bytes, when known. */
   size: number | null;
-  /** Container tags with lower-case keys: `title`, `artist`, `creation_time`, `location`… */
+  /**
+   * Container tags with lower-case keys: `title`, `artist`, `creation_time`,
+   * `location`… For Ogg (where they belong to the stream) the main stream's.
+   */
   tags: Record<string, string>;
 }
 
@@ -286,6 +291,15 @@ export type EncoderPreset = "fastest" | "fast" | "balanced" | "quality" | "best"
  */
 export type Fit = "inside" | "contain" | "cover" | "fill";
 
+/**
+ * What every re-encode does without being asked: the picture comes out
+ * upright (see `autoRotate`), with square pixels (anamorphic sources are
+ * scaled to their display size), progressive (interlaced sources are
+ * deinterlaced), and in SDR BT.709 unless the output can carry HDR (10-bit
+ * HEVC): HDR10 and HLG are tone mapped. Odd sizes become even for 4:2:0
+ * codecs by rounding a side you didn't set down (641×359 → 640×358), never
+ * past the source or a maximum.
+ */
 export interface VideoOptions {
   /**
    * The codec to encode, `"copy"` to pass the stream through untouched, or
@@ -316,7 +330,10 @@ export interface VideoOptions {
   fps?: number;
   /** Keep the source rate unless it's above this. */
   maxFps?: number;
-  /** `"yuv420p"`, `"yuv444p"`, `"p010le"`… Default: 4:2:0 for delivery codecs (10-bit for HDR HEVC). */
+  /**
+   * `"yuv420p"`, `"yuv444p"`, `"p010le"`… Default: 8-bit 4:2:0 for delivery
+   * codecs, also from 10-bit and 4:4:4 sources (10-bit for HDR HEVC).
+   */
   pixelFormat?: string;
   /** Seconds between keyframes. Default 2. */
   keyframeInterval?: number;
@@ -372,7 +389,11 @@ export interface Limits {
   maxOutputBytes?: number;
 }
 
-/** A piece of one input, when joining several. */
+/**
+ * A piece of one input, when joining several. Each output stream is set up
+ * from the first input that has one; an input without video adds black for
+ * as long as its audio, one without audio adds silence.
+ */
 export interface Segment {
   start?: Time;
   end?: Time;
@@ -382,26 +403,47 @@ export interface Segment {
 export interface TranscodeOptions extends JobOptions {
   /** Where to write. Omitted: the bytes come back in `result.data`. */
   output?: OutputTarget;
-  /** The container. Default: from `output`'s extension, else `"mp4"`. */
+  /**
+   * The container. Default: from `output`'s extension, else `"mp4"`. Audio
+   * containers (`m4a`, `mp3`, `flac`, `ogg`, `opus`, `wav`, `aiff`, `caf`…)
+   * write audio only unless `video` options are given; `aiff` is 16-bit PCM,
+   * `caf` ALAC by default.
+   */
   format?: ContainerFormat;
-  /** `false` drops video; a codec name is shorthand for `{ codec }`. */
+  /**
+   * `false` drops video; a codec name is shorthand for `{ codec }`. Album
+   * art is not video: it stays a cover picture in MP4/MOV/M4A, MP3 and FLAC
+   * (dropped elsewhere), and asking for a video codec when the input has
+   * nothing else is a `NoStreamError` (use `thumbnail()` to get the picture).
+   */
   video?: false | VideoCodec | "copy" | VideoOptions;
   /** `false` drops audio; a codec name is shorthand for `{ codec }`. */
   audio?: false | AudioCodec | "copy" | AudioOptions;
-  /** Copy subtitle streams the container can hold. Default false. */
+  /**
+   * Subtitles. `true` keeps the text subtitles, converted to what the
+   * container takes (mov_text in MP4/MOV, WebVTT in WebM, SubRip in MKV);
+   * `"copy"` only copies the streams the container can hold as they are.
+   * Both follow the trim. Default false. Not when joining.
+   */
   subtitles?: boolean | "copy";
-  /** Start reading here. Frame-exact when video is re-encoded; with copied video, the keyframe before. */
+  /**
+   * Start reading here. Frame-exact when video is re-encoded; with copied
+   * video, the keyframe before. Must be ≥ 0 and before the end of the
+   * input, else `InvalidArgumentError`.
+   */
   start?: Time;
-  /** Stop here (input time). */
+  /** Stop here (input time). Must be after `start` (`InvalidArgumentError`). */
   end?: Time;
-  /** Length to keep from `start`. */
+  /** Length to keep from `start`; overrides `end`. Must be > 0. */
   duration?: Time;
   /** One per input, when there are several: each input's own trim. */
   segments?: Segment[];
   /**
-   * Container metadata: `"keep"` (default) copies the input's tags,
-   * `"strip"` writes none (removes GPS location, device names), an object
-   * sets or (with null) removes tags on top of what's kept.
+   * Container metadata: `"keep"` (default) copies the input's tags and
+   * chapters (trimmed with the output; one input only), `"strip"` writes
+   * neither (removes GPS location, device names; the rotation is kept, as
+   * it isn't a tag), an object sets or (with null) removes tags on top of
+   * what's kept.
    */
   metadata?: "keep" | "strip" | Record<string, string | null>;
   limits?: Limits;
@@ -453,7 +495,11 @@ export interface TranscodeResult {
 export type ImageFormat = "jpeg" | "png" | "webp";
 
 export interface ThumbnailOptions extends JobOptions {
-  /** Where in the video. Default: 10 % in (at most 10 s), past most fade-ins. */
+  /**
+   * Where in the video. Default: 10 % in (at most 10 s), past most fade-ins.
+   * The frame taken is the one on screen at that time (the last to start at
+   * or before it); at or past the end, the last frame.
+   */
   at?: Time;
   /** Decode to the exact time (default) or take the keyframe before it (faster). */
   exact?: boolean;
@@ -478,14 +524,14 @@ export interface ThumbnailResult {
   height: number;
   format: ImageFormat;
   mimeType: string;
-  /** Seconds into the video of the frame taken; null for cover art. */
+  /** Seconds into the video of the frame taken (with `representative`, the one chosen); null for cover art. */
   time: number | null;
 }
 
 export interface ThumbnailsOptions extends Omit<ThumbnailOptions, "at"> {
   /** Evenly spaced thumbnails (from 5 % to 95 % of the duration). */
   count?: number;
-  /** Or these exact times. */
+  /** Or these exact times: one thumbnail each, in the order given (duplicates too). */
   times?: Time[];
 }
 
@@ -497,6 +543,7 @@ export interface WaveformOptions extends JobOptions {
   buckets?: number;
   /** `"mix"` (default) mixes all channels; a number takes one channel. */
   channel?: "mix" | number;
+  /** ≥ 0; `end` must come after it (else `InvalidArgumentError`). Past the end of the input: nothing (no frames, no samples, silent buckets). */
   start?: Time;
   end?: Time;
   stream?: number;
@@ -527,6 +574,7 @@ export interface FramesOptions extends JobOptions {
   fit?: Fit;
   /** Resample to this rate (frames are dropped or repeated). Default: every frame. */
   fps?: number;
+  /** ≥ 0; `end` must come after it (else `InvalidArgumentError`). Past the end of the input: nothing (no frames, no samples, silent buckets). */
   start?: Time;
   end?: Time;
   duration?: Time;
@@ -544,7 +592,12 @@ export interface VideoFrame {
   height: number;
   pixelFormat: string;
   keyframe: boolean;
-  /** Tightly packed: planes one after another, no row padding. */
+  /**
+   * Tightly packed: planes one after another, no row padding. Odd sizes are
+   * kept: subsampled chroma planes are ceil(width / 2) wide (and, for 4:2:0,
+   * ceil(height / 2) high). HDR is tone mapped for 8-bit formats; interlaced
+   * frames are deinterlaced.
+   */
   data: Uint8Array;
   /** Byte offset of each plane in `data` (one for packed formats like rgba). */
   planes: number[];
@@ -567,8 +620,9 @@ export interface SamplesOptions extends JobOptions {
   channels?: number;
   /** Interleaved 32-bit float (default) or 16-bit integer. */
   format?: "f32" | "s16";
-  /** Samples per chunk. Default: as decoded (usually 1024–4096). */
+  /** Samples per chunk: every chunk has exactly this many except the last. Default: as decoded (usually 1024–4096). */
   chunkSize?: number;
+  /** ≥ 0; `end` must come after it (else `InvalidArgumentError`). Past the end of the input: nothing (no frames, no samples, silent buckets). */
   start?: Time;
   end?: Time;
   duration?: Time;

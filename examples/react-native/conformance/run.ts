@@ -11,8 +11,12 @@ export interface TestResult {
 }
 
 /** Runs the shared conformance suite against the React Native engine, one test at a time. */
-/** scripts/fixture-server.mjs, if it's running (adb reverse on Android). */
-const SERVER = "http://127.0.0.1:8765/";
+/**
+ * scripts/fixture-server.mjs, if it's running: on this machine for simulators
+ * (adb reverse on Android); for a phone, bundle with
+ * EXPO_PUBLIC_FIXTURE_SERVER=http://<this Mac's LAN address>:8765/.
+ */
+export const SERVER = process.env.EXPO_PUBLIC_FIXTURE_SERVER || "http://127.0.0.1:8765/";
 
 async function serverUp(api: Api): Promise<boolean> {
   // Asked through FFmpeg itself: its sockets aren't subject to Android's cleartext policy.
@@ -69,4 +73,13 @@ export async function runConformance(api: Api, onResult: (r: TestResult) => void
     onResult(r);
   }
   return results;
+}
+
+/** Sends the results to the fixture server (Release builds print no console). Best effort. */
+export async function report(body: unknown): Promise<void> {
+  try {
+    await fetch(SERVER + "__report", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  } catch {
+    // no server: the screen shows the results
+  }
 }

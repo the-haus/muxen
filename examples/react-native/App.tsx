@@ -1,9 +1,9 @@
 import { Asset } from "expo-asset";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
-import { Image, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Image, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import api, { capabilities, ffmpegVersion, probe, thumbnail, transcode, waveform } from "@muxen/react-native";
-import { runConformance, type TestResult } from "./conformance/run";
+import { report, runConformance, type TestResult } from "./conformance/run";
 
 type Row = { label: string; value: string; ok: boolean };
 
@@ -16,6 +16,7 @@ function base64(bytes: Uint8Array): string {
 /** Runs a few jobs on a bundled clip and shows what came back. */
 export default function App() {
   const [rows, setRows] = useState<Row[]>([]);
+  const smoke: Row[] = [];
   const [thumb, setThumb] = useState<string>();
   const [progress, setProgress] = useState(0);
   const [tests, setTests] = useState<TestResult[]>([]);
@@ -24,6 +25,7 @@ export default function App() {
   useEffect(() => {
     const add = (label: string, value: string, ok = true) => {
       console.log(`[muxen] ${ok ? "OK" : "FAIL"} ${label}: ${value}`);
+      smoke.push({ label, value, ok });
       setRows((r) => [...r, { label, value, ok }]);
     };
     (async () => {
@@ -71,6 +73,16 @@ export default function App() {
       setSuiteDone(true);
       console.log(`[muxen] SUITE ${results.filter((r) => r.ok).length}/${results.length} passed`);
       console.log("[muxen] DONE");
+      await report({
+        platform: Platform.OS,
+        version: Platform.Version,
+        constants: Platform.constants,
+        dev: __DEV__,
+        smoke,
+        passed: results.filter((r) => r.ok).length,
+        total: results.length,
+        results,
+      });
     })();
   }, []);
 

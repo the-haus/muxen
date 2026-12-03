@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Serves fixtures/media with range requests on 127.0.0.1:8765, for the
+// Serves fixtures/media with range requests on port 8765 (HOST=0.0.0.0 for a phone), for the
 // conformance suite's http tests. The iOS simulator reaches it directly; for
 // an Android emulator run `adb reverse tcp:8765 tcp:8765` first.
 import { createReadStream, statSync } from "node:fs";
@@ -10,6 +10,15 @@ const root = new URL("../../../fixtures/media/", import.meta.url).pathname;
 const port = Number(process.env.PORT || 8765);
 
 createServer((req, res) => {
+  if (req.method === "POST" && req.url === "/__report") {
+    // The example app's results, one JSON line (Release builds print no console).
+    let body = "";
+    req.on("data", (c) => (body += c)).on("end", () => {
+      console.log("REPORT " + body.replace(/\n/g, " "));
+      res.writeHead(204).end();
+    });
+    return;
+  }
   const path = join(root, normalize(decodeURIComponent(new URL(req.url, "http://x").pathname)).replace(/^(\.\.[/\\])+/, ""));
   let size;
   try {
@@ -29,4 +38,4 @@ createServer((req, res) => {
   res.writeHead(206, { "Content-Range": `bytes ${start}-${end}/${size}`, "Content-Length": end - start + 1 });
   if (req.method === "HEAD") return void res.end();
   createReadStream(path, { start, end }).pipe(res);
-}).listen(port, "127.0.0.1", () => console.log(`fixtures on http://127.0.0.1:${port}/`));
+}).listen(port, process.env.HOST || "127.0.0.1", () => console.log(`fixtures on http://${process.env.HOST || "127.0.0.1"}:${port}/`));

@@ -142,7 +142,8 @@ jobs:
       - name: Check the tarballs
         run: |
           set -euo pipefail
-          has() { tar -tzf "$1" | grep -q "^package/$2" || { echo "::error::$1 lacks $2"; exit 1; }; }
+          # grep without -q reads all of tar's output, so tar never hits a broken pipe.
+          has() { tar -tzf "$1" | grep "^package/$2" >/dev/null || { echo "::error::$1 lacks $2"; exit 1; }; }
           web=$(ls tarballs/muxen-web-*.tgz); rn=$(ls tarballs/muxen-react-native-*.tgz)
           for t in tarballs/muxen-node-*-*.tgz; do has "$t" muxen.node; done
           has "$web" wasm/muxen-mt.wasm; has "$web" wasm/muxen-st.wasm
@@ -150,10 +151,11 @@ jobs:
           for abi in arm64-v8a armeabi-v7a x86_64 x86; do has "$rn" "prebuilt/android/$abi/libMuxenCore.a"; done
           # No workspace: specifiers may reach npm.
           for t in tarballs/*.tgz; do
-            if tar -xzOf "$t" package/package.json | grep -q '"workspace:'; then echo "::error::$t has a workspace: specifier"; exit 1; fi
+            if tar -xzOf "$t" package/package.json | grep '"workspace:' >/dev/null; then echo "::error::$t has a workspace: specifier"; exit 1; fi
           done
       - name: npm publish --dry-run
-        run: for t in tarballs/*.tgz; do npm publish "$t" --access public --dry-run; done
+        # ./ because npm reads a bare dir/file.tgz as a GitHub user/repo.
+        run: for t in tarballs/*.tgz; do npm publish "./$t" --access public --dry-run; done
       - uses: actions/upload-artifact@v4
         with:
           name: tarballs
@@ -187,7 +189,7 @@ jobs:
             if npm view "$name@$version" version >/dev/null 2>&1; then
               echo "$name@$version is already on npm"; return
             fi
-            npm publish "$t" --access public --provenance
+            npm publish "./$t" --access public --provenance   # ./ or npm reads it as a GitHub repo
           }
           for t in tarballs/muxen-node-*-*.tgz; do publish "$t"; done   # the platform addons
           publish tarballs/muxen-core-*.tgz

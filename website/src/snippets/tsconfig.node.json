@@ -2,10 +2,10 @@
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "paths": {
-      "@ffmpeg-bindings/ffmpeg": ["../../../packages/ffmpeg/src/node.ts"],
-      "@ffmpeg-bindings/shared": ["../../../packages/shared/src/index.ts"],
-      "@ffmpeg-bindings/node": ["../../../packages/node/src/index.ts"],
-      "@ffmpeg-bindings/wasm": ["../../../packages/wasm/src/index.ts"]
+      "muxen": ["../../../packages/muxen/src/node.ts"],
+      "@muxen/core": ["../../../packages/shared/src/index.ts"],
+      "@muxen/node": ["../../../packages/node/src/index.ts"],
+      "@muxen/web": ["../../../packages/web/src/index.ts"]
     }
   },
   "include": ["node", "common", "globals.d.ts"]

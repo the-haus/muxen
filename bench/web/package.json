@@ -1,10 +1,10 @@
 {
-  "name": "@ffmpeg-bindings/bench-web",
+  "name": "@muxen/bench-web",
   "private": true,
   "type": "module",
   "scripts": { "bench": "vite build && node run.mjs" },
   "dependencies": {
-    "@ffmpeg-bindings/wasm": "workspace:*",
+    "@muxen/web": "workspace:*",
     "@ffmpeg/ffmpeg": "0.12.15",
     "@ffmpeg/core": "0.12.10",
     "@ffmpeg/core-mt": "0.12.10"

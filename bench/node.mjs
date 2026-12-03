@@ -1,7 +1,7 @@
 // Node.js addon vs the ffmpeg CLI (spawned per job, as fluent-ffmpeg and friends do).
 // Usage: node bench/node.mjs [runs=9]
 import { spawnSync } from "node:child_process";
-import * as ff from "@ffmpeg-bindings/node";
+import * as ff from "@muxen/node";
 import { JOBS, median } from "./jobs.mjs";
 
 const runs = Number(process.argv[2] ?? 9);

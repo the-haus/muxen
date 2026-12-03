@@ -27,23 +27,23 @@ import BenchHighlights from "../../components/BenchHighlights.astro";
 
 ## One API, three engines
 
-The same code runs everywhere. `@ffmpeg-bindings/ffmpeg` picks the engine for the platform it's bundled for.
+The same code runs everywhere. `muxen` picks the engine for the platform it's bundled for.
 
 <div class="ffb-engines">
   <div class="ffb-engine">
     <h3>Node.js 20+</h3>
     <p>A native addon (Node-API), a thread per job, VideoToolbox on macOS.</p>
-    <p><code>@ffmpeg-bindings/node</code> · <a href="/start/node/">Start</a></p>
+    <p><code>@muxen/node</code> · <a href="/start/node/">Start</a></p>
   </div>
   <div class="ffb-engine">
     <h3>Browsers</h3>
     <p>WebAssembly in Web Workers: threads and SIMD on cross-origin isolated pages, single-threaded elsewhere.</p>
-    <p><code>@ffmpeg-bindings/wasm</code> · <a href="/start/browser/">Start</a></p>
+    <p><code>@muxen/web</code> · <a href="/start/browser/">Start</a></p>
   </div>
   <div class="ffb-engine">
     <h3>React Native</h3>
     <p>C++ through JSI (Nitro) on iOS 15.1+ and Android API 24+, with VideoToolbox and MediaCodec.</p>
-    <p><code>@ffmpeg-bindings/react-native</code> · <a href="/start/react-native/">Start</a></p>
+    <p><code>@muxen/react-native</code> · <a href="/start/react-native/">Start</a></p>
   </div>
 </div>
 
@@ -52,17 +52,17 @@ The same code runs everywhere. `@ffmpeg-bindings/ffmpeg` picks the engine for th
 <Tabs syncKey="engine">
   <TabItem label="Node.js">
 ```bash
-npm install @ffmpeg-bindings/ffmpeg @ffmpeg-bindings/node
+npm install muxen @muxen/node
 ```
   </TabItem>
   <TabItem label="Browsers">
 ```bash
-npm install @ffmpeg-bindings/ffmpeg @ffmpeg-bindings/wasm
+npm install muxen @muxen/web
 ```
   </TabItem>
   <TabItem label="React Native">
 ```bash
-npm install @ffmpeg-bindings/ffmpeg @ffmpeg-bindings/react-native react-native-nitro-modules
+npm install muxen @muxen/react-native react-native-nitro-modules
 ```
   </TabItem>
 </Tabs>

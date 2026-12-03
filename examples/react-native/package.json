@@ -1,5 +1,5 @@
 {
-  "name": "@ffmpeg-bindings/example-react-native",
+  "name": "@muxen/example-react-native",
   "version": "1.0.0",
   "main": "index.ts",
   "dependencies": {
@@ -7,7 +7,7 @@
     "expo-status-bar": "~58.0.5",
     "react": "19.3.0",
     "react-native": "0.88.1",
-    "@ffmpeg-bindings/react-native": "workspace:*",
+    "@muxen/react-native": "workspace:*",
     "react-native-nitro-modules": "0.37.2",
     "expo-asset": "~58.0.0"
   },

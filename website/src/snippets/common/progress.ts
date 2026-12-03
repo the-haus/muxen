@@ -1,4 +1,4 @@
-import { transcode } from "@ffmpeg-bindings/ffmpeg";
+import { transcode } from "muxen";
 // ---cut---
 // #region progress
 await transcode(input, {

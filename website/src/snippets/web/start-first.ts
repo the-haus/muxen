@@ -1,4 +1,4 @@
-import { probe, thumbnail, transcode } from "@ffmpeg-bindings/ffmpeg";
+import { probe, thumbnail, transcode } from "muxen";
 declare const picker: HTMLInputElement;
 declare const progress: HTMLProgressElement;
 // ---cut---

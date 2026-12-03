@@ -1,5 +1,5 @@
 import { File, Paths } from "expo-file-system";
-import { thumbnail, transcode } from "@ffmpeg-bindings/react-native";
+import { thumbnail, transcode } from "@muxen/react-native";
 // ---cut---
 // #region file
 // A path or file:// URI: written to disk (MP4 gets its index up front).

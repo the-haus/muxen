@@ -1,4 +1,4 @@
-import { probe, thumbnails, transcode } from "@ffmpeg-bindings/node";
+import { probe, thumbnails, transcode } from "@muxen/node";
 // ---cut---
 // fluent-ffmpeg:
 //   ffmpeg("in.mov").size("?x720").videoCodec("libx264").audioCodec("aac")

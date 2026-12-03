@@ -28,8 +28,8 @@ export default defineConfig({
         "FFmpeg as a library, with one typed TypeScript API for Node.js, browsers (WebAssembly) and React Native.",
       logo: { src: "./src/assets/logo.svg", replacesTitle: false },
       favicon: "/favicon.svg",
-      social: [{ icon: "github", label: "GitHub", href: "https://github.com/the-haus/ffmpeg-bindings" }],
-      editLink: { baseUrl: "https://github.com/the-haus/ffmpeg-bindings/edit/main/website/" },
+      social: [{ icon: "github", label: "GitHub", href: "https://github.com/muxen-dev/muxen" }],
+      editLink: { baseUrl: "https://github.com/muxen-dev/muxen/edit/main/website/" },
       lastUpdated: false,
       customCss: ["./src/styles/theme.css"],
       components: {
@@ -102,7 +102,7 @@ export default defineConfig({
   ],
   vite: {
     worker: { format: "es" },
-    optimizeDeps: { exclude: ["@ffmpeg-bindings/wasm", "@ffmpeg-bindings/shared"] },
+    optimizeDeps: { exclude: ["@muxen/web", "@muxen/core"] },
     preview: { headers },
   },
 });

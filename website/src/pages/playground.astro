@@ -7,7 +7,7 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
 <StarlightPage
   frontmatter={{
     title: "Playground",
-    description: "Run @ffmpeg-bindings/wasm in your browser: probe, thumbnail, waveform and transcode your own file or a sample clip.",
+    description: "Run @muxen/web in your browser: probe, thumbnail, waveform and transcode your own file or a sample clip.",
     tableOfContents: false,
     head: [
       // coi-serviceworker makes static hosts without COOP/COEP headers (GitHub Pages)
@@ -25,7 +25,7 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
   }}
 >
   <p>
-    This page runs the real <code>@ffmpeg-bindings/wasm</code> package in your browser, in Web Workers.
+    This page runs the real <code>@muxen/web</code> package in your browser, in Web Workers.
     Your file never leaves this machine: it's read in slices from disk as FFmpeg asks for bytes.
   </p>
 

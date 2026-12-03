@@ -1,0 +1,94 @@
+{
+  "name": "muxen",
+  "version": "0.1.0",
+  "description": "Muxen: One FFmpeg API for web, React Native and Node. Import it and the right engine is picked for you: a native addon on Node.js, WebAssembly in browsers, a Nitro module on React Native.",
+  "keywords": [
+    "ffmpeg",
+    "video",
+    "audio",
+    "wasm",
+    "react-native",
+    "muxen",
+    "transcode",
+    "thumbnail",
+    "waveform",
+    "probe",
+    "node"
+  ],
+  "homepage": "https://muxen.dev",
+  "bugs": {
+    "url": "https://github.com/muxen-dev/muxen/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/muxen-dev/muxen.git",
+    "directory": "packages/muxen"
+  },
+  "license": "LGPL-2.1-or-later",
+  "type": "module",
+  "types": "./dist/node.d.ts",
+  "exports": {
+    ".": {
+      "react-native": {
+        "types": "./dist/react-native.d.ts",
+        "default": "./src/react-native.ts"
+      },
+      "browser": {
+        "types": "./dist/browser.d.ts",
+        "default": "./dist/browser.js"
+      },
+      "worker": {
+        "types": "./dist/browser.d.ts",
+        "default": "./dist/browser.js"
+      },
+      "deno": {
+        "types": "./dist/browser.d.ts",
+        "default": "./dist/browser.js"
+      },
+      "node": {
+        "types": "./dist/node.d.ts",
+        "import": "./dist/node.js",
+        "require": "./dist/node.cjs"
+      },
+      "default": {
+        "types": "./dist/browser.d.ts",
+        "default": "./dist/browser.js"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "react-native": "./src/react-native.ts",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsup src/node.ts src/browser.ts --format esm --sourcemap --clean && tsup src/node.ts --format cjs && tsc -p tsconfig.json --emitDeclarationOnly",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@muxen/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "@muxen/node": "workspace:*",
+    "@muxen/web": "workspace:*",
+    "@muxen/react-native": "workspace:*"
+  },
+  "peerDependenciesMeta": {
+    "@muxen/node": {
+      "optional": true
+    },
+    "@muxen/web": {
+      "optional": true
+    },
+    "@muxen/react-native": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@muxen/node": "workspace:*",
+    "@muxen/web": "workspace:*"
+  }
+}

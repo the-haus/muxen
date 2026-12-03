@@ -33,7 +33,7 @@ jobs:
       - run: node scripts/fetch-vendor.mjs
       - run: node build/build.mjs ${{ matrix.target }}
       - run: corepack enable && pnpm install --frozen-lockfile
-      - run: pnpm --filter @ffmpeg-bindings/shared build
+      - run: pnpm --filter @muxen/core build
       - working-directory: packages/node
         run: |
           npx cmake-js build --CDCMAKE_BUILD_TYPE=Release -G Ninja
@@ -64,8 +64,8 @@ jobs:
       - run: node scripts/fetch-vendor.mjs
       - run: node build/build.mjs wasm-mt && node build/build.mjs wasm-st
       - run: corepack enable && pnpm install --frozen-lockfile
-      - run: pnpm --filter @ffmpeg-bindings/shared build
-      - working-directory: packages/wasm
+      - run: pnpm --filter @muxen/core build
+      - working-directory: packages/web
         run: |
           ./build.sh mt && ./build.sh st
           pnpm build

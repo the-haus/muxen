@@ -1,4 +1,4 @@
-import { presets, transcode } from "@ffmpeg-bindings/ffmpeg";
+import { presets, transcode } from "muxen";
 // ---cut---
 // As is:
 await transcode(input, { ...presets.web });

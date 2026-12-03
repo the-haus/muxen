@@ -1,4 +1,4 @@
-import { probe, transcode, thumbnail } from "@ffmpeg-bindings/ffmpeg";
+import { probe, transcode, thumbnail } from "muxen";
 import { writeFile } from "node:fs/promises";
 // ---cut---
 const info = await probe("in.mov");

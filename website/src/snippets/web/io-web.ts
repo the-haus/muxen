@@ -1,4 +1,4 @@
-import { probe, transcode } from "@ffmpeg-bindings/ffmpeg";
+import { probe, transcode } from "muxen";
 declare const picker: HTMLInputElement;
 // ---cut---
 // #region inputs

@@ -7,5 +7,5 @@ export default defineConfig({
   server: { headers },
   preview: { headers },
   worker: { format: "es" },
-  optimizeDeps: { exclude: ["@ffmpeg-bindings/ffmpeg", "@ffmpeg-bindings/wasm"] },
+  optimizeDeps: { exclude: ["muxen", "@muxen/web"] },
 });

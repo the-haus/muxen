@@ -1,4 +1,4 @@
-import { capabilities, preload, probe, thumbnail, transcode, waveform } from "@ffmpeg-bindings/ffmpeg";
+import { capabilities, preload, probe, thumbnail, transcode, waveform } from "muxen";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const log = (line: string) => { $("log").textContent += line + "\n"; };

@@ -1,4 +1,4 @@
-import { samples, type AudioChunk } from "@ffmpeg-bindings/ffmpeg";
+import { samples, type AudioChunk } from "muxen";
 // ---cut---
 /** Decodes any file FFmpeg reads (Opus in MP4, FLAC, AC-3…) into a Web Audio buffer. */
 async function decodeToAudioBuffer(source: File, ctx: AudioContext): Promise<AudioBuffer> {

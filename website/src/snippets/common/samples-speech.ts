@@ -1,4 +1,4 @@
-import { samples, type InputSource } from "@ffmpeg-bindings/ffmpeg";
+import { samples, type InputSource } from "muxen";
 declare function transcribe(pcm: Float32Array): Promise<string>;
 declare function send(pcm: Int16Array): void;
 // ---cut---

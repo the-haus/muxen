@@ -9,14 +9,14 @@
       "WebWorker.ImportScripts"
     ],
     "paths": {
-      "@ffmpeg-bindings/ffmpeg": [
-        "../../../packages/ffmpeg/src/browser.ts"
+      "muxen": [
+        "../../../packages/muxen/src/browser.ts"
       ],
-      "@ffmpeg-bindings/shared": [
+      "@muxen/core": [
         "../../../packages/shared/src/index.ts"
       ],
-      "@ffmpeg-bindings/wasm": [
-        "../../../packages/wasm/src/index.ts"
+      "@muxen/web": [
+        "../../../packages/web/src/index.ts"
       ]
     },
     "jsx": "react-jsx"

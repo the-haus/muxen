@@ -1,4 +1,4 @@
-import { FFmpegError, LimitError, transcode, type ErrorCode } from "@ffmpeg-bindings/ffmpeg";
+import { FFmpegError, LimitError, transcode, type ErrorCode } from "muxen";
 declare function reply(status: number, message: string): void;
 // ---cut---
 // #region switch

@@ -18,11 +18,11 @@ and return objects.
 
 | Package | What it is |
 | --- | --- |
-| `@ffmpeg-bindings/ffmpeg` | The API, resolved to the right engine through `package.json` export conditions: `node` → the addon, `browser` (and `worker`, `deno`) → WebAssembly, `react-native` → the Nitro module. |
-| `@ffmpeg-bindings/node` | The Node.js engine. Its binary comes from an optional dependency for your platform (`@ffmpeg-bindings/node-<platform>-<arch>`). |
-| `@ffmpeg-bindings/wasm` | The browser engine: a worker script and two WebAssembly builds, threaded (`ffb-mt`) and single-threaded (`ffb-st`). |
-| `@ffmpeg-bindings/react-native` | The React Native engine, with prebuilt static libraries for iOS and Android. |
-| `@ffmpeg-bindings/shared` | The types, errors, presets and the API built over an engine. Installed with each engine; you don't add it yourself. |
+| `muxen` | The API, resolved to the right engine through `package.json` export conditions: `node` → the addon, `browser` (and `worker`, `deno`) → WebAssembly, `react-native` → the Nitro module. |
+| `@muxen/node` | The Node.js engine. Its binary comes from an optional dependency for your platform (`@muxen/node-<platform>-<arch>`). |
+| `@muxen/web` | The browser engine: a worker script and two WebAssembly builds, threaded (`ffb-mt`) and single-threaded (`ffb-st`). |
+| `@muxen/react-native` | The React Native engine, with prebuilt static libraries for iOS and Android. |
+| `@muxen/core` | The types, errors, presets and the API built over an engine. Installed with each engine; you don't add it yourself. |
 
 You can also depend on an engine package directly: they all export the same API, plus a few
 [engine-specific functions](/reference/engines/).

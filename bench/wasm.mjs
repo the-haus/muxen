@@ -2,7 +2,7 @@
 import { pathToFileURL } from "node:url";
 // Usage: node bench/wasm.mjs [mt|st] [runs=5] [json]
 // WASM_DIR=<dir with ffb-*.mjs/.wasm> compares another build.
-import * as ff from "@ffmpeg-bindings/wasm";
+import * as ff from "@muxen/web";
 import { join } from "node:path";
 import { median } from "./jobs.mjs";
 const [variant = "mt", runsArg = "5", mode] = process.argv.slice(2);

@@ -1,7 +1,24 @@
 {
-  "name": "@ffmpeg-bindings/shared",
+  "name": "@muxen/core",
   "version": "0.1.0",
-  "description": "The TypeScript API, types and errors every ffmpeg-bindings engine shares.",
+  "description": "Muxen's shared TypeScript API, types and errors, used by every Muxen engine. One FFmpeg API for web, React Native and Node.",
+  "keywords": [
+    "ffmpeg",
+    "video",
+    "audio",
+    "wasm",
+    "react-native",
+    "muxen"
+  ],
+  "homepage": "https://muxen.dev",
+  "bugs": {
+    "url": "https://github.com/muxen-dev/muxen/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/muxen-dev/muxen.git",
+    "directory": "packages/shared"
+  },
   "license": "LGPL-2.1-or-later",
   "type": "module",
   "main": "./dist/index.cjs",
@@ -15,12 +32,14 @@
     },
     "./package.json": "./package.json"
   },
-  "files": ["dist", "src"],
+  "files": [
+    "dist",
+    "src"
+  ],
   "sideEffects": false,
   "scripts": {
     "build": "tsup src/index.ts --format esm,cjs --sourcemap --clean && tsc -p tsconfig.json --emitDeclarationOnly",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
-  },
-  "repository": { "type": "git", "url": "git+https://github.com/the-haus/ffmpeg-bindings.git", "directory": "packages/shared" }
+  }
 }

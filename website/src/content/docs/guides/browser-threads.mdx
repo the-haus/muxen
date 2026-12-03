@@ -6,7 +6,7 @@ description: Turn on the threaded WebAssembly build with COOP/COEP headers — r
 import { Aside, Tabs, TabItem, Steps } from "@astrojs/starlight/components";
 import Snippet from "../../../components/Snippet.astro";
 
-`@ffmpeg-bindings/wasm` ships two builds of FFmpeg: a **threaded** one (threads + SIMD)
+`@muxen/web` ships two builds of FFmpeg: a **threaded** one (threads + SIMD)
 and a **single-threaded** one. Pages that are **cross-origin isolated** get the threaded
 build, several times faster for video; everywhere else the single-threaded build is used
 automatically. The API and the results are identical.
@@ -172,7 +172,7 @@ range requests.
 
 Bundlers that understand `new URL("…", import.meta.url)` (Vite, webpack 5, Parcel,
 esbuild with a plugin) copy the worker and the modules for you. If yours doesn't, or
-you serve them from a CDN, copy `node_modules/@ffmpeg-bindings/wasm/wasm/*` there and
+you serve them from a CDN, copy `node_modules/@muxen/web/wasm/*` there and
 tell the engine:
 
 <Snippet file="web/threads-serving.ts" />

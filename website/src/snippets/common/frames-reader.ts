@@ -1,4 +1,4 @@
-import { frames } from "@ffmpeg-bindings/ffmpeg";
+import { frames } from "muxen";
 // ---cut---
 // #region basics
 const reader = frames(input, { fps: 5, width: 320 });   // RGBA by default, 5 per second, 320 wide

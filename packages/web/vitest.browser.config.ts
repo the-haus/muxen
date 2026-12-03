@@ -10,7 +10,7 @@ export default defineConfig({
   publicDir: "../../fixtures/media",
   server: { headers: isolation, fs: { allow: ["../.."] } },
   preview: { headers: isolation },
-  optimizeDeps: { exclude: ["@ffmpeg-bindings/shared"] },
+  optimizeDeps: { exclude: ["@muxen/core"] },
   test: {
     include: ["test/browser/*.test.ts"],
     testTimeout: 120_000,

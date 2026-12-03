@@ -2,7 +2,7 @@
  * FFmpeg for Node.js.
  *
  * ```ts
- * import { probe, transcode, thumbnail } from "@ffmpeg-bindings/node";
+ * import { probe, transcode, thumbnail } from "@muxen/node";
  *
  * const info = await probe("clip.mov");
  * await transcode("clip.mov", { output: "clip.mp4", video: { codec: "h264", maxSize: 1280 } });
@@ -29,10 +29,10 @@ import {
   type NativeJob,
   type OutputTarget,
   type PreparedOutput,
-} from "@ffmpeg-bindings/shared";
+} from "@muxen/core";
 import { loadAddon } from "./native.js";
 
-export * from "@ffmpeg-bindings/shared";
+export * from "@muxen/core";
 
 // ---------------------------------------------------------------------------
 
@@ -167,7 +167,7 @@ const engine: Engine = {
       info: reader.info,
       async next() {
         if (job.signal?.aborted) throw new AbortError();
-        return (await reader.next()) as Awaited<ReturnType<import("@ffmpeg-bindings/shared").NativeReader["next"]>>;
+        return (await reader.next()) as Awaited<ReturnType<import("@muxen/core").NativeReader["next"]>>;
       },
       async close() {
         job.signal?.removeEventListener("abort", onAbort);

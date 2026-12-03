@@ -15,7 +15,7 @@ has them. No `ffmpeg` binary, no command lines, no temp files.
 ---
 
 ```ts
-import { probe, transcode, thumbnail, waveform } from "@ffmpeg-bindings/ffmpeg";
+import { probe, transcode, thumbnail, waveform } from "muxen";
 
 const info = await probe(input);                 // a path, URL, File/Blob, bytes or stream
 console.log(info.duration, info.video?.width, info.video?.rotation);
@@ -30,13 +30,13 @@ const poster = await thumbnail(input, { width: 640, format: "webp" });
 const { peaks } = await waveform(input, { buckets: 200 });
 ```
 
-The same code runs everywhere. `@ffmpeg-bindings/ffmpeg` picks the engine:
+The same code runs everywhere. `muxen` picks the engine:
 
 | Where | Engine | Package |
 | --- | --- | --- |
-| Node.js 20+ | native addon (Node-API), a thread per job, VideoToolbox on macOS | `@ffmpeg-bindings/node` |
-| Browsers, Web Workers | WebAssembly in Web Workers: threads + SIMD on cross-origin isolated pages, single-threaded elsewhere | `@ffmpeg-bindings/wasm` |
-| React Native (iOS 15.1+, Android API 24+) | C++ through JSI (Nitro), VideoToolbox / MediaCodec | `@ffmpeg-bindings/react-native` |
+| Node.js 20+ | native addon (Node-API), a thread per job, VideoToolbox on macOS | `@muxen/node` |
+| Browsers, Web Workers | WebAssembly in Web Workers: threads + SIMD on cross-origin isolated pages, single-threaded elsewhere | `@muxen/web` |
+| React Native (iOS 15.1+, Android API 24+) | C++ through JSI (Nitro), VideoToolbox / MediaCodec | `@muxen/react-native` |
 
 ## Why
 
@@ -61,9 +61,9 @@ The same code runs everywhere. `@ffmpeg-bindings/ffmpeg` picks the engine:
 ## Install
 
 ```bash
-npm install @ffmpeg-bindings/ffmpeg @ffmpeg-bindings/node            # Node.js
-npm install @ffmpeg-bindings/ffmpeg @ffmpeg-bindings/wasm            # browsers
-npm install @ffmpeg-bindings/ffmpeg @ffmpeg-bindings/react-native react-native-nitro-modules   # React Native
+npm install muxen @muxen/node            # Node.js
+npm install muxen @muxen/web            # browsers
+npm install muxen @muxen/react-native react-native-nitro-modules   # React Native
 ```
 
 Or depend on the engine package directly; they all export the same API. The

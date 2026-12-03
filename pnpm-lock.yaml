@@ -23,18 +23,15 @@ importers:
 
   bench:
     dependencies:
-      '@ffmpeg-bindings/node':
+      '@muxen/node':
         specifier: workspace:*
         version: link:../packages/node
-      '@ffmpeg-bindings/wasm':
+      '@muxen/web':
         specifier: workspace:*
-        version: link:../packages/wasm
+        version: link:../packages/web
 
   bench/web:
     dependencies:
-      '@ffmpeg-bindings/wasm':
-        specifier: workspace:*
-        version: link:../../packages/wasm
       '@ffmpeg/core':
         specifier: 0.12.10
         version: 0.12.10
@@ -44,6 +41,9 @@ importers:
       '@ffmpeg/ffmpeg':
         specifier: 0.12.15
         version: 0.12.15
+      '@muxen/web':
+        specifier: workspace:*
+        version: link:../../packages/web
     devDependencies:
       playwright:
         specifier: 1.65.2
@@ -54,7 +54,7 @@ importers:
 
   examples/react-native:
     dependencies:
-      '@ffmpeg-bindings/react-native':
+      '@muxen/react-native':
         specifier: workspace:*
         version: link:../../packages/react-native
       expo:
@@ -85,12 +85,12 @@ importers:
 
   examples/web:
     dependencies:
-      '@ffmpeg-bindings/ffmpeg':
+      '@muxen/web':
         specifier: workspace:*
-        version: link:../../packages/ffmpeg
-      '@ffmpeg-bindings/wasm':
+        version: link:../../packages/web
+      muxen:
         specifier: workspace:*
-        version: link:../../packages/wasm
+        version: link:../../packages/muxen
     devDependencies:
       playwright:
         specifier: 1.65.2
@@ -99,25 +99,25 @@ importers:
         specifier: ^8.0.0
         version: 8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(terser@5.51.4)(yaml@2.9.1)
 
-  packages/ffmpeg:
+  packages/muxen:
     dependencies:
-      '@ffmpeg-bindings/react-native':
-        specifier: workspace:*
-        version: link:../react-native
-      '@ffmpeg-bindings/shared':
+      '@muxen/core':
         specifier: workspace:*
         version: link:../shared
+      '@muxen/react-native':
+        specifier: workspace:*
+        version: link:../react-native
     devDependencies:
-      '@ffmpeg-bindings/node':
+      '@muxen/node':
         specifier: workspace:*
         version: link:../node
-      '@ffmpeg-bindings/wasm':
+      '@muxen/web':
         specifier: workspace:*
-        version: link:../wasm
+        version: link:../web
 
   packages/node:
     dependencies:
-      '@ffmpeg-bindings/shared':
+      '@muxen/core':
         specifier: workspace:*
         version: link:../shared
     devDependencies:
@@ -130,7 +130,7 @@ importers:
 
   packages/react-native:
     dependencies:
-      '@ffmpeg-bindings/shared':
+      '@muxen/core':
         specifier: workspace:*
         version: link:../shared
       react-native:
@@ -146,9 +146,9 @@ importers:
 
   packages/shared: {}
 
-  packages/wasm:
+  packages/web:
     dependencies:
-      '@ffmpeg-bindings/shared':
+      '@muxen/core':
         specifier: workspace:*
         version: link:../shared
     devDependencies:
@@ -167,12 +167,12 @@ importers:
       '@astrojs/starlight':
         specifier: 0.43.2
         version: 0.43.2(astro@7.4.14(@types/node@26.6.11)(esbuild@0.28.2)(terser@5.51.4)(yaml@2.9.1))(supports-color@10.2.2)(typescript@6.0.3)
-      '@ffmpeg-bindings/shared':
+      '@muxen/core':
         specifier: workspace:*
         version: link:../packages/shared
-      '@ffmpeg-bindings/wasm':
+      '@muxen/web':
         specifier: workspace:*
-        version: link:../packages/wasm
+        version: link:../packages/web
       astro:
         specifier: 7.4.14
         version: 7.4.14(@types/node@26.6.11)(esbuild@0.28.2)(terser@5.51.4)(yaml@2.9.1)

@@ -1,5 +1,5 @@
 {
-  "name": "ffmpeg-bindings-monorepo",
+  "name": "muxen-monorepo",
   "private": true,
   "packageManager": "pnpm@11.24.0",
   "description": "FFmpeg for Node.js, the browser (WebAssembly) and React Native, from one TypeScript API.",
@@ -12,12 +12,12 @@
     "typecheck": "pnpm -r run typecheck",
     "test": "pnpm -r run test",
     "fixtures": "bash fixtures/generate.sh",
-    "docs:dev": "pnpm --filter @ffmpeg-bindings/shared --filter @ffmpeg-bindings/wasm run build && pnpm --filter @ffmpeg-bindings/website run dev",
-    "docs:build": "pnpm --filter @ffmpeg-bindings/shared --filter @ffmpeg-bindings/wasm run build && pnpm --filter @ffmpeg-bindings/website run build",
-    "docs:preview": "pnpm --filter @ffmpeg-bindings/website run preview",
-    "docs:check": "pnpm --filter @ffmpeg-bindings/website run check",
-    "docs:e2e": "pnpm --filter @ffmpeg-bindings/website run e2e",
-    "docs:screenshots": "pnpm --filter @ffmpeg-bindings/website run screenshots"
+    "docs:dev": "pnpm --filter @muxen/core --filter @muxen/web run build && pnpm --filter @muxen/website run dev",
+    "docs:build": "pnpm --filter @muxen/core --filter @muxen/web run build && pnpm --filter @muxen/website run build",
+    "docs:preview": "pnpm --filter @muxen/website run preview",
+    "docs:check": "pnpm --filter @muxen/website run check",
+    "docs:e2e": "pnpm --filter @muxen/website run e2e",
+    "docs:screenshots": "pnpm --filter @muxen/website run screenshots"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

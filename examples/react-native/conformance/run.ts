@@ -1,4 +1,4 @@
-import type { Api } from "@ffmpeg-bindings/react-native";
+import type { Api } from "@muxen/react-native";
 import { conformance } from "../../../conformance/suite";
 import { expect } from "./expect";
 import { loadFixtures } from "./fixtures";

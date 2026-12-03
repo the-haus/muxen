@@ -1,5 +1,5 @@
 import { File, Paths } from "expo-file-system";
-import { probe } from "@ffmpeg-bindings/react-native";
+import { probe } from "@muxen/react-native";
 declare const pickedUri: string; // a content:// URI from a picker on Android
 // ---cut---
 // content:// can't be opened by path: copy it into the cache first.

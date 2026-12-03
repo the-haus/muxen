@@ -1,7 +1,7 @@
 // Times one bench job: node bench/one.mjs "<name substring>" [runs] [json|cpu]
 // "cpu": the process's CPU time per run (user + system, every thread), which
 // other processes' load disturbs less than wall time.
-import * as ff from "@ffmpeg-bindings/node";
+import * as ff from "@muxen/node";
 import { JOBS, median } from "./jobs.mjs";
 const [needle, runsArg, mode] = process.argv.slice(2);
 const runs = Number(runsArg ?? 5);

@@ -1,4 +1,4 @@
-// The playground: the real @ffmpeg-bindings/wasm, in this browser, on the
+// The playground: the real @muxen/web, in this browser, on the
 // visitor's own file or the bundled sample. Nothing is uploaded anywhere.
 import {
   capabilities,
@@ -12,7 +12,7 @@ import {
   type ImageFormat,
   type ProbeResult,
   type TranscodeOptions,
-} from "@ffmpeg-bindings/wasm";
+} from "@muxen/web";
 
 const params = new URLSearchParams(location.search);
 // ?threads=0 forces the single-threaded build even on an isolated page.

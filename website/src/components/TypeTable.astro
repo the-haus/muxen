@@ -17,9 +17,9 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
 const d = decl(name);
 const PKG: Record<string, string> = {
   shared: "every engine",
-  wasm: "@ffmpeg-bindings/wasm",
-  node: "@ffmpeg-bindings/node",
-  "react-native": "@ffmpeg-bindings/react-native",
+  wasm: "@muxen/web",
+  node: "@muxen/node",
+  "react-native": "@muxen/react-native",
 };
 const kindLabel = { interface: "interface", type: "type", class: "class", function: "function", const: "const", method: "function" }[d.kind];
 const fieldDoc = (owner: string, m: { name: string; doc: string }) => m.doc || NOTES[`${owner}.${m.name}`] || "";

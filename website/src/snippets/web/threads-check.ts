@@ -1,4 +1,4 @@
-import { capabilities, configure } from "@ffmpeg-bindings/wasm";
+import { capabilities, configure } from "@muxen/web";
 // ---cut---
 // #region check
 console.log(crossOriginIsolated);           // true: the page may use SharedArrayBuffer

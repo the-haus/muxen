@@ -47,7 +47,7 @@ enables everything FFmpeg and the codec libraries offer.
 
 ```bash
 cd packages/node && pnpm build:native && pnpm build && pnpm test     # Node.js addon
-cd packages/wasm && pnpm build:native && pnpm build && pnpm test     # WebAssembly, both variants
+cd packages/web && pnpm build:native && pnpm build && pnpm test     # WebAssembly, both variants
 ```
 
 The C++ core also builds a small CLI for poking at it:

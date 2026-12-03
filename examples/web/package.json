@@ -1,5 +1,5 @@
 {
-  "name": "@ffmpeg-bindings/example-web",
+  "name": "@muxen/example-web",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,8 +8,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@ffmpeg-bindings/ffmpeg": "workspace:*",
-    "@ffmpeg-bindings/wasm": "workspace:*"
+    "muxen": "workspace:*",
+    "@muxen/web": "workspace:*"
   },
   "devDependencies": {
     "playwright": "1.65.2",

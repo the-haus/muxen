@@ -1,4 +1,4 @@
-import { frames, samples } from "@ffmpeg-bindings/ffmpeg";
+import { frames, samples } from "muxen";
 // ---cut---
 // #region frames
 const reader = frames(input, { fps: 2, maxSize: 224, pixelFormat: "rgb24" });

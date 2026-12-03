@@ -1,4 +1,4 @@
-import { seconds, transcode } from "@ffmpeg-bindings/ffmpeg";
+import { seconds, transcode } from "muxen";
 // ---cut---
 // #region job
 const controller = new AbortController();

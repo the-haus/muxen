@@ -6,7 +6,7 @@ import ApiIndex from "../../../components/ApiIndex.astro";
 import { Aside, LinkCard, CardGrid } from "@astrojs/starlight/components";
 
 The API is the same on every engine. Its contract is
-[`packages/shared/src/types.ts`](https://github.com/the-haus/ffmpeg-bindings/blob/main/packages/shared/src/types.ts):
+[`packages/shared/src/types.ts`](https://github.com/muxen-dev/muxen/blob/main/packages/shared/src/types.ts):
 the Node.js, WebAssembly and React Native engines take exactly these options and return exactly these results, and the
 C++ core reads the same shapes as JSON. If a field is documented, it works everywhere, unless its documentation names a
 platform.
@@ -20,12 +20,12 @@ docs. `pnpm docs:check` fails if an exported name is missing here.
 ## Import
 
 ```bash
-npm install @ffmpeg-bindings/ffmpeg @ffmpeg-bindings/node            # Node.js
-npm install @ffmpeg-bindings/ffmpeg @ffmpeg-bindings/wasm            # browsers
-npm install @ffmpeg-bindings/ffmpeg @ffmpeg-bindings/react-native react-native-nitro-modules   # React Native
+npm install muxen @muxen/node            # Node.js
+npm install muxen @muxen/web            # browsers
+npm install muxen @muxen/react-native react-native-nitro-modules   # React Native
 ```
 
-`@ffmpeg-bindings/ffmpeg` picks the engine through `package.json` export conditions (`node`, `browser`, `react-native`).
+`muxen` picks the engine through `package.json` export conditions (`node`, `browser`, `react-native`).
 Or import an engine package directly; they all export the same API, plus a few [engine-specific
 functions](/reference/engines/).
 

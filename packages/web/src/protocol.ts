@@ -31,7 +31,7 @@ export type ToWorker =
 
 export type FromWorker =
   | { t: "ready"; version: string }
-  | { t: "progress"; id: number; progress: import("@ffmpeg-bindings/shared").Progress }
+  | { t: "progress"; id: number; progress: import("@muxen/core").Progress }
   | { t: "log"; id: number; level: string; message: string }
   | { t: "chunk"; id: number; data: Uint8Array }
   | { t: "done"; id: number; json: string; data?: Uint8Array }

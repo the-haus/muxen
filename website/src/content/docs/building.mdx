@@ -81,12 +81,12 @@ shipping that build is GPL. See [Licensing](/licensing/).
 
 ```bash
 cd packages/node && pnpm build:native && pnpm build && pnpm test     # Node.js addon
-cd packages/wasm && pnpm build:native && pnpm build && pnpm test     # WebAssembly, both variants
+cd packages/web && pnpm build:native && pnpm build && pnpm test     # WebAssembly, both variants
 ```
 
-In Node.js, set `FFMPEG_BINDINGS_ADDON` to the path of your addon to use it instead of
+In Node.js, set `MUXEN_ADDON` to the path of your addon to use it instead of
 the prebuilt one. The WebAssembly build writes `ffb-mt.mjs`, `ffb-st.mjs` and their
-`.wasm` files to `packages/wasm/wasm/`.
+`.wasm` files to `packages/web/wasm/`.
 
 ### React Native
 
@@ -131,7 +131,7 @@ CLI):
 
 - the Node.js engine runs it with vitest;
 - the WebAssembly engine runs it under Node.js for both builds, and in Chromium, Firefox
-  and WebKit (`pnpm test:browser` in `packages/wasm`);
+  and WebKit (`pnpm test:browser` in `packages/web`);
 - React Native runs it inside the example app (`examples/react-native`) on the iOS
   simulator and an Android emulator.
 
@@ -146,10 +146,10 @@ file in `website/src/snippets/` that is typechecked against them.
 <Steps>
 
 1. Build the packages it uses. The WebAssembly package needs its modules in
-   `packages/wasm/wasm/` (from `pnpm build:native` in `packages/wasm`, above):
+   `packages/web/wasm/` (from `pnpm build:native` in `packages/web`, above):
 
    ```bash
-   (cd packages/shared && pnpm build) && (cd packages/wasm && pnpm build)
+   (cd packages/shared && pnpm build) && (cd packages/web && pnpm build)
    ```
 
 2. Work on it with a dev server on port 4400 (cross-origin isolated, so the playground

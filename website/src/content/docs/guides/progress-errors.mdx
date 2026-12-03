@@ -96,7 +96,7 @@ Each code has its own class, so `instanceof` works:
 <Snippet file="common/errors.ts" region="instanceof" />
 
 Import the classes from the package you call the functions from. Engines bundle their own copy of the
-error classes, so an error from `@ffmpeg-bindings/wasm` isn't an `instanceof` the class from another
+error classes, so an error from `@muxen/web` isn't an `instanceof` the class from another
 copy. When code may see errors from more than one package, compare `e.code` instead: it's the same
 everywhere.
 

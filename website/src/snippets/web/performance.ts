@@ -1,4 +1,4 @@
-import { configure, preload, transcode } from "@ffmpeg-bindings/wasm";
+import { configure, preload, transcode } from "@muxen/web";
 declare const picker: HTMLInputElement;
 // ---cut---
 // #region preload

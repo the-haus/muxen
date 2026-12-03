@@ -1,4 +1,4 @@
-import ffmpeg, { ffmpegVersion, openFile, probe } from "@ffmpeg-bindings/node";
+import ffmpeg, { ffmpegVersion, openFile, probe } from "@muxen/node";
 // ---cut---
 console.log(ffmpegVersion(), ffmpeg.engine);  // e.g. "n9.1" "node"
 

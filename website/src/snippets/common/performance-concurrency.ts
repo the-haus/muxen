@@ -1,4 +1,4 @@
-import { probe, thumbnail, waveform } from "@ffmpeg-bindings/ffmpeg";
+import { probe, thumbnail, waveform } from "muxen";
 declare const inputs: string[];
 // ---cut---
 // Jobs are independent: start them together and await them together.

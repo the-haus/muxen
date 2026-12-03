@@ -5,14 +5,14 @@ description: "Install the WebAssembly engine, probe and transcode a File in the 
 import { Aside, Steps, Tabs, TabItem } from "@astrojs/starlight/components";
 import Snippet from "../../../components/Snippet.astro";
 
-In a browser, `@ffmpeg-bindings/ffmpeg` resolves to `@ffmpeg-bindings/wasm`: FFmpeg 9.1 compiled to WebAssembly,
+In a browser, `muxen` resolves to `@muxen/web`: FFmpeg 9.1 compiled to WebAssembly,
 running in Web Workers, so the page never blocks. On a cross-origin isolated page it uses the threaded build (with
 SIMD), several times faster for video; elsewhere the single-threaded build, with the same API and the same results.
 
 ## Install
 
 ```bash
-npm install @ffmpeg-bindings/ffmpeg @ffmpeg-bindings/wasm
+npm install muxen @muxen/web
 ```
 
 ## A first job
@@ -52,7 +52,7 @@ Isolate the routes that use it, so they get the threaded build:
 ### Serving the files yourself
 
 If your bundler doesn't follow `new URL(…, import.meta.url)`, or you want the modules on a CDN, copy
-`node_modules/@ffmpeg-bindings/wasm/wasm/*` there and say where:
+`node_modules/@muxen/web/wasm/*` there and say where:
 
 <Snippet file="web/start-preload.ts" />
 

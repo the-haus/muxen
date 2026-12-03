@@ -2,7 +2,7 @@
  * FFmpeg for React Native, on iOS and Android.
  *
  * ```ts
- * import { probe, transcode, thumbnail } from "@ffmpeg-bindings/react-native";
+ * import { probe, transcode, thumbnail } from "@muxen/react-native";
  *
  * const info = await probe(videoUri);                    // file:// URI, path or https URL
  * await transcode(videoUri, { output: `${cacheDir}/out.mp4`, video: { codec: "h264", maxSize: 1280 } });
@@ -32,10 +32,10 @@ import {
   type NativeOutput,
   type OutputTarget,
   type PreparedOutput,
-} from "@ffmpeg-bindings/shared";
+} from "@muxen/core";
 import type { FFmpeg, NativeRunResult } from "./specs/FFmpeg.nitro";
 
-export * from "@ffmpeg-bindings/shared";
+export * from "@muxen/core";
 
 let native: FFmpeg | undefined;
 function ffmpeg(): FFmpeg {

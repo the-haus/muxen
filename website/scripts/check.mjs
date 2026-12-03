@@ -113,7 +113,7 @@ if (!stale) ok(`${Object.keys(NOTES).length} notes, all for real fields without 
 console.log("Figures come from the published sources");
 const sources = [
   "README.md", "docs/browser.md", "docs/building.md", "docs/licensing.md",
-  "packages/shared/src/types.ts", "packages/shared/src/presets.ts", "packages/wasm/src/index.ts",
+  "packages/shared/src/types.ts", "packages/shared/src/presets.ts", "packages/web/src/index.ts",
   "packages/react-native/README.md", "packages/node/README.md", "bench/jobs.mjs",
 ].map((f) => readFileSync(join(root, f), "utf8")).join("\n");
 const norm = (s) => s.replace(/\s+/g, " ");

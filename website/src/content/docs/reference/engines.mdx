@@ -7,10 +7,10 @@ import ApiFn from "../../../components/ApiFn.astro";
 import Snippet from "../../../components/Snippet.astro";
 import { Aside } from "@astrojs/starlight/components";
 
-Every engine package (and `@ffmpeg-bindings/ffmpeg`, which re-exports the one for your platform) exports the same
+Every engine package (and `muxen`, which re-exports the one for your platform) exports the same
 functions, types, errors and presets. These are the extras.
 
-| | `@ffmpeg-bindings/node` | `@ffmpeg-bindings/wasm` | `@ffmpeg-bindings/react-native` |
+| | `@muxen/node` | `@muxen/web` | `@muxen/react-native` |
 | --- | :---: | :---: | :---: |
 | the shared API (`probe`, `transcode`, …), types, errors, `presets` | ✓ | ✓ | ✓ |
 | default export: the [`Api`](#api) object | ✓ | ✓ | ✓ |
@@ -67,5 +67,5 @@ as an input; close it yourself when you're done.
 
 <TypeTable name="Api" />
 
-`import ffmpeg from "@ffmpeg-bindings/node"` gives this object; the named exports are its methods.
+`import ffmpeg from "@muxen/node"` gives this object; the named exports are its methods.
 `ffmpeg.engine` says which engine you got: `"node"`, `"wasm"` or `"react-native"`.

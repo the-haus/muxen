@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button, Text, View } from "react-native";
 import { File, Paths } from "expo-file-system";
-import { probe, transcode } from "@ffmpeg-bindings/react-native";
+import { probe, transcode } from "@muxen/react-native";
 // ---cut---
 export function Compress({ videoUri }: { videoUri: string }) {
   const [progress, setProgress] = useState(0);

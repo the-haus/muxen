@@ -1,5 +1,5 @@
 // Runs one bench job for N seconds (for a profiler): node bench/loop.mjs "<name>" [seconds]
-import * as ff from "@ffmpeg-bindings/node";
+import * as ff from "@muxen/node";
 import { JOBS } from "./jobs.mjs";
 const [needle, secs] = process.argv.slice(2);
 const job = JOBS.find((j) => j.name.includes(needle));

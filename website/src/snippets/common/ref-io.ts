@@ -1,4 +1,4 @@
-import { probe, transcode, type ByteSink, type RandomAccessSource } from "@ffmpeg-bindings/ffmpeg";
+import { probe, transcode, type ByteSink, type RandomAccessSource } from "muxen";
 declare const db: { blobSize(id: string): Promise<number>; readRange(id: string, offset: number, length: number): Promise<Uint8Array> };
 // ---cut---
 // #region random

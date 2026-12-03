@@ -1,7 +1,7 @@
 {
-  "name": "@ffmpeg-bindings/bench",
+  "name": "@muxen/bench",
   "private": true,
   "type": "module",
   "scripts": { "node": "node node.mjs", "wasm": "node wasm.mjs" },
-  "dependencies": { "@ffmpeg-bindings/node": "workspace:*", "@ffmpeg-bindings/wasm": "workspace:*" }
+  "dependencies": { "@muxen/node": "workspace:*", "@muxen/web": "workspace:*" }
 }

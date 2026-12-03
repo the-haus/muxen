@@ -1,4 +1,4 @@
-import { concat, transcode } from "@ffmpeg-bindings/ffmpeg";
+import { concat, transcode } from "muxen";
 declare const a: string, b: string, c: string;
 // ---cut---
 // #region upload

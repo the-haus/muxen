@@ -1,4 +1,4 @@
-import { preload, transcode } from "@ffmpeg-bindings/wasm";
+import { preload, transcode } from "@muxen/web";
 // ---cut---
 // ffmpeg.wasm:
 //   await ffmpeg.load();

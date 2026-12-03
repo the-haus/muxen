@@ -1,4 +1,4 @@
-import { probe } from "@ffmpeg-bindings/ffmpeg";
+import { probe } from "muxen";
 // ---cut---
 const info = await probe(input);
 

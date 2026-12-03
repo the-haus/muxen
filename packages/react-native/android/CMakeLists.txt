@@ -7,7 +7,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(PKG_ROOT ${CMAKE_SOURCE_DIR}/..)
 set(CORE_LIB ${PKG_ROOT}/prebuilt/android/${ANDROID_ABI}/libFFmpegBindingsCore.a)
 if(NOT EXISTS ${CORE_LIB})
-  message(FATAL_ERROR "Missing ${CORE_LIB}: run `npm run prebuilt` in @ffmpeg-bindings/react-native")
+  message(FATAL_ERROR "Missing ${CORE_LIB}: run `npm run prebuilt` in @muxen/react-native")
 endif()
 
 add_library(FFmpegBindings SHARED

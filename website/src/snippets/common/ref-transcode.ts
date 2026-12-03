@@ -1,4 +1,4 @@
-import { concat, extractAudio, remux, transcode, trim } from "@ffmpeg-bindings/ffmpeg";
+import { concat, extractAudio, remux, transcode, trim } from "muxen";
 declare const a: string, b: string, c: string;
 // ---cut---
 // #region transcode

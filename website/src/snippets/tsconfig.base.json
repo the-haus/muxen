@@ -11,10 +11,10 @@
     "noUnusedLocals": false,
     "types": ["node"],
     "paths": {
-      "@ffmpeg-bindings/shared": ["../../../packages/shared/src/index.ts"],
-      "@ffmpeg-bindings/node": ["../../../packages/node/src/index.ts"],
-      "@ffmpeg-bindings/wasm": ["../../../packages/wasm/src/index.ts"],
-      "@ffmpeg-bindings/react-native": ["../../../packages/react-native/src/index.ts"]
+      "@muxen/core": ["../../../packages/shared/src/index.ts"],
+      "@muxen/node": ["../../../packages/node/src/index.ts"],
+      "@muxen/web": ["../../../packages/web/src/index.ts"],
+      "@muxen/react-native": ["../../../packages/react-native/src/index.ts"]
     }
   }
 }

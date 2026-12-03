@@ -1,4 +1,4 @@
-import { transcode } from "@ffmpeg-bindings/ffmpeg";
+import { transcode } from "muxen";
 declare const cancelButton: { onclick: (() => void) | null };
 // ---cut---
 // #region abort

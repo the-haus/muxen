@@ -3,10 +3,10 @@
 Astro Starlight. The content is in `src/content/docs/`, code samples in `src/snippets/`
 (typechecked against the package sources), the API tables are rendered from
 `packages/*/src` at build time (`src/lib/api-model.mjs`), and the playground
-(`src/pages/playground.astro`, `src/playground/main.ts`) runs the real `@ffmpeg-bindings/wasm`.
+(`src/pages/playground.astro`, `src/playground/main.ts`) runs the real `@muxen/web`.
 
-From the repository root (needs the prebuilt modules in `packages/wasm/wasm/`, from
-`pnpm build:native` in `packages/wasm`):
+From the repository root (needs the prebuilt modules in `packages/web/wasm/`, from
+`pnpm build:native` in `packages/web`):
 
 ```bash
 pnpm docs:dev          # http://localhost:4400, cross-origin isolated

@@ -25,7 +25,7 @@ export const SOURCES = [
   { pkg: "shared", file: "packages/shared/src/presets.ts" },
   { pkg: "shared", file: "packages/shared/src/io.ts" },
   { pkg: "shared", file: "packages/shared/src/engine.ts" },
-  { pkg: "wasm", file: "packages/wasm/src/index.ts" },
+  { pkg: "wasm", file: "packages/web/src/index.ts" },
   { pkg: "node", file: "packages/node/src/index.ts" },
   { pkg: "react-native", file: "packages/react-native/src/index.ts" },
 ];

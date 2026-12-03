@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Image, Text, View } from "react-native";
 import { File, Paths } from "expo-file-system";
-import { AbortError, thumbnail, transcode } from "@ffmpeg-bindings/react-native";
+import { AbortError, thumbnail, transcode } from "@muxen/react-native";
 
 function base64(bytes: Uint8Array): string {
   let s = "";

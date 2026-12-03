@@ -1,5 +1,5 @@
 {
-  "name": "@ffmpeg-bindings/website",
+  "name": "@muxen/website",
   "private": true,
   "type": "module",
   "description": "The ffmpeg-bindings documentation site (Astro Starlight).",
@@ -13,8 +13,8 @@
   },
   "dependencies": {
     "@astrojs/starlight": "0.43.2",
-    "@ffmpeg-bindings/shared": "workspace:*",
-    "@ffmpeg-bindings/wasm": "workspace:*",
+    "@muxen/core": "workspace:*",
+    "@muxen/web": "workspace:*",
     "astro": "7.4.14",
     "coi-serviceworker": "0.1.7",
     "sharp": "0.35.6",

@@ -2,7 +2,7 @@ import { Asset } from "expo-asset";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
 import { Image, ScrollView, StyleSheet, Text, View } from "react-native";
-import api, { capabilities, ffmpegVersion, probe, thumbnail, transcode, waveform } from "@ffmpeg-bindings/react-native";
+import api, { capabilities, ffmpegVersion, probe, thumbnail, transcode, waveform } from "@muxen/react-native";
 import { runConformance, type TestResult } from "./conformance/run";
 
 type Row = { label: string; value: string; ok: boolean };
@@ -76,7 +76,7 @@ export default function App() {
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
-      <Text style={styles.title}>@ffmpeg-bindings/react-native</Text>
+      <Text style={styles.title}>@muxen/react-native</Text>
       <View style={styles.bar}>
         <View style={[styles.fill, { width: `${Math.max(0, progress) * 100}%` }]} />
       </View>

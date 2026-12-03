@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { FFmpegError, presets, probe, transcode } from "@ffmpeg-bindings/node";
+import { FFmpegError, presets, probe, transcode } from "@muxen/node";
 
 const MAX_UPLOAD = 2 * 1024 ** 3;          // 2 GB received
 const MAX_SECONDS = 10 * 60;               // 10 minutes of video

@@ -1,7 +1,31 @@
 {
-  "name": "@ffmpeg-bindings/wasm",
+  "name": "@muxen/web",
   "version": "0.1.0",
-  "description": "FFmpeg in the browser, compiled to WebAssembly: probe, transcode, thumbnails, waveforms and frames in Web Workers, multi-threaded on cross-origin isolated pages. Files are read in slices, never copied whole.",
+  "description": "Muxen for the browser: One FFmpeg API for web, React Native and Node. FFmpeg compiled to WebAssembly in Web Workers, multi-threaded on cross-origin isolated pages; files are read in slices, never copied whole.",
+  "keywords": [
+    "ffmpeg",
+    "video",
+    "audio",
+    "wasm",
+    "react-native",
+    "muxen",
+    "webassembly",
+    "ffmpeg.wasm",
+    "transcode",
+    "thumbnail",
+    "waveform",
+    "browser",
+    "web-worker"
+  ],
+  "homepage": "https://muxen.dev",
+  "bugs": {
+    "url": "https://github.com/muxen-dev/muxen/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/muxen-dev/muxen.git",
+    "directory": "packages/web"
+  },
   "license": "LGPL-2.1-or-later",
   "type": "module",
   "module": "./dist/index.js",
@@ -31,25 +55,7 @@
     "test:browser": "vitest run --config vitest.browser.config.ts"
   },
   "dependencies": {
-    "@ffmpeg-bindings/shared": "workspace:*"
-  },
-  "keywords": [
-    "ffmpeg",
-    "wasm",
-    "webassembly",
-    "ffmpeg.wasm",
-    "video",
-    "audio",
-    "transcode",
-    "thumbnail",
-    "waveform",
-    "browser",
-    "web-worker"
-  ],
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/the-haus/ffmpeg-bindings.git",
-    "directory": "packages/wasm"
+    "@muxen/core": "workspace:*"
   },
   "devDependencies": {
     "@vitest/browser-playwright": "5.1.2",

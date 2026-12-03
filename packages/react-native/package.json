@@ -1,7 +1,31 @@
 {
-  "name": "@ffmpeg-bindings/react-native",
+  "name": "@muxen/react-native",
   "version": "0.1.0",
-  "description": "FFmpeg for React Native (iOS and Android): probe, transcode, thumbnails, waveforms and frames on native threads, with VideoToolbox and MediaCodec. A Nitro module; works with Expo.",
+  "description": "Muxen for React Native: One FFmpeg API for web, React Native and Node. FFmpeg on native threads on iOS and Android, with VideoToolbox and MediaCodec. A Nitro module; works with Expo.",
+  "keywords": [
+    "ffmpeg",
+    "video",
+    "audio",
+    "wasm",
+    "react-native",
+    "muxen",
+    "expo",
+    "nitro",
+    "transcode",
+    "thumbnail",
+    "waveform",
+    "videotoolbox",
+    "mediacodec"
+  ],
+  "homepage": "https://muxen.dev",
+  "bugs": {
+    "url": "https://github.com/muxen-dev/muxen/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/muxen-dev/muxen.git",
+    "directory": "packages/react-native"
+  },
   "license": "LGPL-2.1-or-later",
   "main": "./src/index.ts",
   "module": "./src/index.ts",
@@ -37,7 +61,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@ffmpeg-bindings/shared": "workspace:*"
+    "@muxen/core": "workspace:*"
   },
   "peerDependencies": {
     "react-native": ">=0.78",
@@ -46,23 +70,5 @@
   "devDependencies": {
     "nitrogen": "0.37.2",
     "react-native-nitro-modules": "0.37.2"
-  },
-  "keywords": [
-    "ffmpeg",
-    "react-native",
-    "expo",
-    "nitro",
-    "video",
-    "audio",
-    "transcode",
-    "thumbnail",
-    "waveform",
-    "videotoolbox",
-    "mediacodec"
-  ],
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/the-haus/ffmpeg-bindings.git",
-    "directory": "packages/react-native"
   }
 }

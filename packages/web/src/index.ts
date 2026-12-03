@@ -2,7 +2,7 @@
  * FFmpeg in the browser, compiled to WebAssembly.
  *
  * ```ts
- * import { probe, transcode, thumbnail } from "@ffmpeg-bindings/wasm";
+ * import { probe, transcode, thumbnail } from "@muxen/web";
  *
  * const file = input.files[0];                       // a File: read in slices, never copied whole
  * const info = await probe(file);
@@ -33,10 +33,10 @@ import {
   type OutputTarget,
   type PreparedOutput,
   type Progress,
-} from "@ffmpeg-bindings/shared";
+} from "@muxen/core";
 import type { FromWorker, ToWorker, WorkerInput, WorkerJob, WorkerOutput } from "./protocol.js";
 
-export * from "@ffmpeg-bindings/shared";
+export * from "@muxen/core";
 
 // ---------------------------------------------------------------------------
 // Configuration

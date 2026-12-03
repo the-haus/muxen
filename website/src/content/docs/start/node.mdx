@@ -14,24 +14,24 @@ encoded with VideoToolbox.
 <Tabs syncKey="pm">
   <TabItem label="npm">
 ```bash
-npm install @ffmpeg-bindings/ffmpeg @ffmpeg-bindings/node
+npm install muxen @muxen/node
 ```
   </TabItem>
   <TabItem label="pnpm">
 ```bash
-pnpm add @ffmpeg-bindings/ffmpeg @ffmpeg-bindings/node
+pnpm add muxen @muxen/node
 ```
   </TabItem>
   <TabItem label="yarn">
 ```bash
-yarn add @ffmpeg-bindings/ffmpeg @ffmpeg-bindings/node
+yarn add muxen @muxen/node
 ```
   </TabItem>
 </Tabs>
 
-`@ffmpeg-bindings/ffmpeg` resolves to the Node.js engine under Node; installing only `@ffmpeg-bindings/node` and
+`muxen` resolves to the Node.js engine under Node; installing only `@muxen/node` and
 importing from it works the same. The addon for your platform arrives as an optional dependency,
-`@ffmpeg-bindings/node-<platform>-<arch>`.
+`@muxen/node-<platform>-<arch>`.
 
 ## A first job
 
@@ -76,7 +76,7 @@ written with backpressure. Details: [Inputs and outputs](/guides/inputs-outputs/
 | Hardware encoding | VideoToolbox on macOS (H.264, HEVC); software elsewhere |
 
 <Aside title="Your own build">
-Set `FFMPEG_BINDINGS_ADDON` to the path of an addon you built, to use it instead of the prebuilt one: a different
+Set `MUXEN_ADDON` to the path of an addon you built, to use it instead of the prebuilt one: a different
 codec set, a GPL build or a platform without a prebuilt package. See [Building from source](/building/).
 </Aside>
 

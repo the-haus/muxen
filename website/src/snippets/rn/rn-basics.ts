@@ -1,4 +1,4 @@
-import { capabilities, ffmpegVersion, probe, waveform } from "@ffmpeg-bindings/react-native";
+import { capabilities, ffmpegVersion, probe, waveform } from "@muxen/react-native";
 // ---cut---
 // Inputs: file:// URIs, absolute paths, http(s) URLs, or bytes.
 const info = await probe(videoUri);

@@ -1,4 +1,4 @@
-import { waveform } from "@ffmpeg-bindings/ffmpeg";
+import { waveform } from "muxen";
 // ---cut---
 /** Draws peaks (light) and loudness (solid) as mirrored bars, sharp on any screen. */
 async function drawWaveform(source: File, canvas: HTMLCanvasElement) {

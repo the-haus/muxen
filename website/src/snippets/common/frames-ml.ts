@@ -1,4 +1,4 @@
-import { frames } from "@ffmpeg-bindings/ffmpeg";
+import { frames } from "muxen";
 declare function classify(tensor: Float32Array, shape: [number, number, number]): Promise<string>;
 // ---cut---
 // #region gray

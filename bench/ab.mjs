@@ -1,5 +1,5 @@
 // Interleaved A/B of two option sets on one input: node bench/ab.mjs <runs> <input> '<jsonA>' '<jsonB>'
-import * as ff from "@ffmpeg-bindings/node";
+import * as ff from "@muxen/node";
 import { median } from "./jobs.mjs";
 const [runs, input, a, b] = process.argv.slice(2);
 const opts = [JSON.parse(a), JSON.parse(b)];

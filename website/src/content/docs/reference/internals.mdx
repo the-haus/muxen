@@ -8,12 +8,12 @@ import Snippet from "../../../components/Snippet.astro";
 import { Aside } from "@astrojs/starlight/components";
 
 <Aside>
-You don't need this page to use the library. It documents what `@ffmpeg-bindings/shared` exports for the engines:
+You don't need this page to use the library. It documents what `@muxen/core` exports for the engines:
 the contract between the TypeScript API and a native back end, and helpers. These names are exported from every
 engine package too.
 </Aside>
 
-The API in [api.ts](https://github.com/the-haus/ffmpeg-bindings/blob/main/packages/shared/src/api.ts) is written once,
+The API in [api.ts](https://github.com/muxen-dev/muxen/blob/main/packages/shared/src/api.ts) is written once,
 over a small [`Engine`](#engine). Options cross to the engine as JSON (the C++ core parses them); results come back as
 JSON plus, for tasks that make media, the bytes. Each engine package calls [`createApi`](#createapi) with its engine and
 re-exports the result.

@@ -1,4 +1,4 @@
-import { transcode } from "@ffmpeg-bindings/ffmpeg";
+import { transcode } from "muxen";
 declare function send(chunk: Uint8Array): Promise<void>;
 // ---cut---
 // Any object with write(chunk) is a sink. Return a promise to make the engine wait.

@@ -14,8 +14,8 @@ coverage/
 .turbo/
 test-results/
 playwright-report/
-packages/wasm/wasm/*.wasm
-packages/wasm/wasm/*.mjs
+packages/web/wasm/*.wasm
+packages/web/wasm/*.mjs
 packages/node/build/
 packages/*/.vitest/
 .idea/

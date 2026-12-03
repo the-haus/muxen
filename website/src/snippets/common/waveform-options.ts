@@ -1,4 +1,4 @@
-import { waveform } from "@ffmpeg-bindings/ffmpeg";
+import { waveform } from "muxen";
 // ---cut---
 const whole = await waveform(input);                                  // 512 buckets, all channels mixed
 const left = await waveform(input, { channel: 0, buckets: 200 });     // one channel

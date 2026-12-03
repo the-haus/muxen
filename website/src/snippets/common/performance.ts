@@ -1,4 +1,4 @@
-import { remux, transcode, trim, thumbnail, frames } from "@ffmpeg-bindings/ffmpeg";
+import { remux, transcode, trim, thumbnail, frames } from "muxen";
 // ---cut---
 // #region copy
 // Nothing about the streams changes: copy them, no decoding or encoding.

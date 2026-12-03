@@ -1,4 +1,4 @@
-import { canDecode, canEncode, capabilities } from "@ffmpeg-bindings/ffmpeg";
+import { canDecode, canEncode, capabilities } from "muxen";
 // ---cut---
 const caps = await capabilities();
 console.log(caps.engine, caps.ffmpeg, caps.license);

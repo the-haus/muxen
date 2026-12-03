@@ -1,12 +1,12 @@
 ---
 title: React Native specifics
-description: Files and URIs, outputs, hardware encoders, threads, cancelling and Expo on iOS and Android with @ffmpeg-bindings/react-native.
+description: Files and URIs, outputs, hardware encoders, threads, cancelling and Expo on iOS and Android with @muxen/react-native.
 ---
 
 import { Aside, Tabs, TabItem } from "@astrojs/starlight/components";
 import Snippet from "../../../components/Snippet.astro";
 
-`@ffmpeg-bindings/react-native` has the same typed API as the Node.js and browser
+`@muxen/react-native` has the same typed API as the Node.js and browser
 engines. It's a [Nitro module](https://nitro.margelo.com): calls go straight to C++
 through JSI, without the bridge, and the C++ core is the one Node.js and the browser
 run, so results are the same on every platform. First steps are in
@@ -16,7 +16,7 @@ particular to phones.
 ## Install and requirements
 
 ```bash
-npm install @ffmpeg-bindings/react-native react-native-nitro-modules
+npm install @muxen/react-native react-native-nitro-modules
 cd ios && pod install
 ```
 
@@ -35,7 +35,7 @@ built with.
 
 <Snippet file="rn/rn-basics.ts" />
 
-You can also import from `@ffmpeg-bindings/ffmpeg`: its `react-native` export
+You can also import from `muxen`: its `react-native` export
 condition resolves to this engine.
 
 ## Inputs

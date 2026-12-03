@@ -1,8 +1,8 @@
-# @ffmpeg-bindings/react-native
+# @muxen/react-native
 
 FFmpeg for React Native on iOS and Android: probe, transcode, trim, concat,
 thumbnails, waveforms, and frame and sample readers. It has the same typed API
-as `@ffmpeg-bindings/node` and `@ffmpeg-bindings/wasm`.
+as `@muxen/node` and `@muxen/web`.
 
 - **Native threads.** Every job runs on its own C++ thread; the JS thread only starts it and receives the result. It is built as a [Nitro module](https://nitro.margelo.com), so calls go straight to C++ through JSI, without the bridge.
 - **Hardware encoders.** H.264 and HEVC go through VideoToolbox on iOS and MediaCodec on Android. When the hardware can't, it falls back to software (OpenH264, libvpx, libopus, LAME).
@@ -11,7 +11,7 @@ as `@ffmpeg-bindings/node` and `@ffmpeg-bindings/wasm`.
 ## Install
 
 ```sh
-npm install @ffmpeg-bindings/react-native react-native-nitro-modules
+npm install @muxen/react-native react-native-nitro-modules
 cd ios && pod install
 ```
 
@@ -29,7 +29,7 @@ Requirements:
 
 ```ts
 import { File, Paths } from "expo-file-system";
-import { probe, transcode, thumbnail, waveform } from "@ffmpeg-bindings/react-native";
+import { probe, transcode, thumbnail, waveform } from "@muxen/react-native";
 
 // Inputs: file:// URIs, absolute paths, http(s) URLs, or bytes (Uint8Array / ArrayBuffer).
 const info = await probe(videoUri);

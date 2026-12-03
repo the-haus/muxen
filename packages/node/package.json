@@ -1,7 +1,33 @@
 {
-  "name": "@ffmpeg-bindings/node",
+  "name": "@muxen/node",
   "version": "0.1.0",
-  "description": "FFmpeg for Node.js: probe, transcode, thumbnails, waveforms and frames, in-process and multi-threaded, with hardware encoders. Prebuilt; no ffmpeg binary needed.",
+  "description": "Muxen for Node.js: One FFmpeg API for web, React Native and Node. FFmpeg in-process through a prebuilt Node-API addon, multi-threaded, with hardware encoders; no ffmpeg binary needed.",
+  "keywords": [
+    "ffmpeg",
+    "video",
+    "audio",
+    "wasm",
+    "react-native",
+    "muxen",
+    "transcode",
+    "thumbnail",
+    "waveform",
+    "probe",
+    "ffprobe",
+    "media",
+    "n-api",
+    "videotoolbox",
+    "hardware-encoding"
+  ],
+  "homepage": "https://muxen.dev",
+  "bugs": {
+    "url": "https://github.com/muxen-dev/muxen/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/muxen-dev/muxen.git",
+    "directory": "packages/node"
+  },
   "license": "LGPL-2.1-or-later",
   "type": "module",
   "main": "./dist/index.cjs",
@@ -31,39 +57,20 @@
     "stage": "node scripts/stage.mjs"
   },
   "dependencies": {
-    "@ffmpeg-bindings/shared": "workspace:*"
+    "@muxen/core": "workspace:*"
   },
   "optionalDependencies": {
-    "@ffmpeg-bindings/node-darwin-arm64": "0.1.0",
-    "@ffmpeg-bindings/node-darwin-x64": "0.1.0",
-    "@ffmpeg-bindings/node-linux-arm64": "0.1.0",
-    "@ffmpeg-bindings/node-linux-arm64-musl": "0.1.0",
-    "@ffmpeg-bindings/node-linux-x64": "0.1.0",
-    "@ffmpeg-bindings/node-linux-x64-musl": "0.1.0",
-    "@ffmpeg-bindings/node-win32-arm64": "0.1.0",
-    "@ffmpeg-bindings/node-win32-x64": "0.1.0"
+    "@muxen/node-darwin-arm64": "0.1.0",
+    "@muxen/node-darwin-x64": "0.1.0",
+    "@muxen/node-linux-arm64": "0.1.0",
+    "@muxen/node-linux-arm64-musl": "0.1.0",
+    "@muxen/node-linux-x64": "0.1.0",
+    "@muxen/node-linux-x64-musl": "0.1.0",
+    "@muxen/node-win32-arm64": "0.1.0",
+    "@muxen/node-win32-x64": "0.1.0"
   },
   "devDependencies": {
     "cmake-js": "^8.0.0",
     "node-addon-api": "^8.9.2"
-  },
-  "keywords": [
-    "ffmpeg",
-    "video",
-    "audio",
-    "transcode",
-    "thumbnail",
-    "waveform",
-    "probe",
-    "ffprobe",
-    "media",
-    "n-api",
-    "videotoolbox",
-    "hardware-encoding"
-  ],
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/the-haus/ffmpeg-bindings.git",
-    "directory": "packages/node"
   }
 }

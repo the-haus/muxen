@@ -1,3 +1,3 @@
-import ffmpeg, { ffmpegVersion } from "@ffmpeg-bindings/react-native";
+import ffmpeg, { ffmpegVersion } from "@muxen/react-native";
 // ---cut---
 console.log(ffmpegVersion(), ffmpeg.engine); // "react-native"

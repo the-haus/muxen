@@ -1,7 +1,7 @@
 import { createWriteStream } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { pathToFileURL } from "node:url";
-import { openFile, probe, transcode } from "@ffmpeg-bindings/node";
+import { openFile, probe, transcode } from "@muxen/node";
 declare const req: IncomingMessage;
 // ---cut---
 // #region inputs

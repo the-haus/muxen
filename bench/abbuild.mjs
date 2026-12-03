@@ -10,7 +10,7 @@ const one = join(import.meta.dirname, "one.mjs");
 const all = { A: [], B: [] };
 const ratios = [];
 const run = (addon) => {
-  const p = spawnSync(process.execPath, [one, needle, String(per), process.env.METRIC === "cpu" ? "cpu" : "json"], { env: { ...process.env, FFMPEG_BINDINGS_ADDON: addon }, encoding: "utf8" });
+  const p = spawnSync(process.execPath, [one, needle, String(per), process.env.METRIC === "cpu" ? "cpu" : "json"], { env: { ...process.env, MUXEN_ADDON: addon }, encoding: "utf8" });
   if (p.status) throw new Error(p.stderr);
   return JSON.parse(p.stdout.trim().split("\n").pop());
 };

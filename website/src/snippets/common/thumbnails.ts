@@ -1,4 +1,4 @@
-import { thumbnail, thumbnails } from "@ffmpeg-bindings/ffmpeg";
+import { thumbnail, thumbnails } from "muxen";
 // ---cut---
 // #region basics
 const poster = await thumbnail(input);                                   // JPEG, 10 % in (at most 10 s)

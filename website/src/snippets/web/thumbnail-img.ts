@@ -1,4 +1,4 @@
-import { thumbnail, thumbnails } from "@ffmpeg-bindings/ffmpeg";
+import { thumbnail, thumbnails } from "muxen";
 declare const strip: HTMLCanvasElement;
 // ---cut---
 // #region img

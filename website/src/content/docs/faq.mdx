@@ -29,7 +29,7 @@ Windows isn't built yet. The same conformance suite
 
 ### Which package do I install?
 
-`@ffmpeg-bindings/ffmpeg` plus the engine for your platform; `@ffmpeg-bindings/ffmpeg`
+`muxen` plus the engine for your platform; `muxen`
 picks the engine through export conditions. Or depend on the engine package directly:
 they all export the same API. See [Getting started](/start/).
 
@@ -41,7 +41,7 @@ The WebAssembly modules are ~4.9 MB gzipped each. A page loads only the one it u
 
 ### Does it work in Deno or Bun?
 
-The `@ffmpeg-bindings/ffmpeg` package has a `deno` export condition that resolves to
+The `muxen` package has a `deno` export condition that resolves to
 the browser (WebAssembly) build. Neither runtime is part of the tested platforms above.
 
 ### Is it ESM or CommonJS?
@@ -64,7 +64,7 @@ Check with `crossOriginIsolated` and [`capabilities()`](/reference/capabilities/
 ### The worker or the `.wasm` file 404s
 
 Your bundler didn't follow `new URL("…", import.meta.url)`, or the files are served from
-elsewhere. Copy `node_modules/@ffmpeg-bindings/wasm/wasm/*` to where you serve them and
+elsewhere. Copy `node_modules/@muxen/web/wasm/*` to where you serve them and
 call [`configure({ wasmBase })`](/reference/engines/#configure) before the first job.
 With Vite, exclude the packages from `optimizeDeps` and set `worker.format: "es"`
 ([recipe](/guides/browser-threads/#recipes)).
@@ -151,7 +151,7 @@ GPL. See [Building from source](/building/#a-gpl-build).
 ### Using my own build of the addon
 
 The binary comes from an optional dependency for your platform
-(`@ffmpeg-bindings/node-<platform>-<arch>`). Set `FFMPEG_BINDINGS_ADDON` to the path of
+(`@muxen/node-<platform>-<arch>`). Set `MUXEN_ADDON` to the path of
 your own build to use it instead.
 
 ### Does a long encode block the event loop?

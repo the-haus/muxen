@@ -1,4 +1,4 @@
-# @ffmpeg-bindings/wasm
+# @muxen/web
 
 FFmpeg 9.1 compiled to WebAssembly, for browsers: probe, transcode, trim,
 concat, thumbnails, waveforms and frame/sample readers, in Web Workers.
@@ -6,7 +6,7 @@ Multi-threaded (and SIMD) on cross-origin isolated pages, single-threaded
 everywhere else, the same API either way.
 
 ```ts
-import { probe, transcode } from "@ffmpeg-bindings/wasm";
+import { probe, transcode } from "@muxen/web";
 
 const file = input.files[0];       // read in slices as needed, never copied whole
 const info = await probe(file);

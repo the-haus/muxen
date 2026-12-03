@@ -20,7 +20,7 @@ docker run --rm ${PLATFORM:+--platform $PLATFORM} -v "$PWD":/src:ro -v "$PWD/pac
   node build/build.mjs linux-$ARCH 2>&1 | grep -E "^(✓|Error)" || true
   test -d .build/linux-$ARCH/ffmpeg-standard
   corepack enable >/dev/null 2>&1; export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-  pnpm install --frozen-lockfile --filter @ffmpeg-bindings/node... >/dev/null 2>&1 || pnpm install --filter @ffmpeg-bindings/node... >/dev/null
+  pnpm install --frozen-lockfile --filter @muxen/node... >/dev/null 2>&1 || pnpm install --filter @muxen/node... >/dev/null
   (cd packages/shared && pnpm run build >/dev/null)
   cd packages/node
   npx cmake-js build --CDCMAKE_BUILD_TYPE=Release --CDFFB_TARGET=linux-$ARCH -G Ninja 2>&1 | grep -E "error" || true

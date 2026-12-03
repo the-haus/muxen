@@ -1,6 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { join, parse } from "node:path";
-import { presets, transcode } from "@ffmpeg-bindings/node";
+import { presets, transcode } from "@muxen/node";
 // ---cut---
 // Every video in a folder, made web-ready, a few at a time: each job runs on its own thread.
 const dir = process.argv[2] ?? ".";

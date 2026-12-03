@@ -10,5 +10,5 @@ export default defineConfig({
   server: { headers },   // vite dev
   preview: { headers },  // vite preview
   worker: { format: "es" },
-  optimizeDeps: { exclude: ["@ffmpeg-bindings/ffmpeg", "@ffmpeg-bindings/wasm"] },
+  optimizeDeps: { exclude: ["muxen", "@muxen/web"] },
 });

@@ -1,11 +1,31 @@
 {
-  "name": "@ffmpeg-bindings/node-win32-x64",
+  "name": "@muxen/node-win32-x64",
   "version": "0.1.0",
-  "description": "The @ffmpeg-bindings/node addon for win32-x64. Installed automatically; don't depend on it directly.",
+  "description": "The @muxen/node addon for win32-x64. Installed automatically with @muxen/node; don't depend on it directly.",
+  "keywords": [
+    "muxen",
+    "ffmpeg",
+    "prebuilt",
+    "win32-x64"
+  ],
+  "homepage": "https://muxen.dev",
+  "bugs": {
+    "url": "https://github.com/muxen-dev/muxen/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/muxen-dev/muxen.git",
+    "directory": "packages/node/npm/win32-x64"
+  },
   "license": "LGPL-2.1-or-later",
   "main": "ffb_node.node",
-  "files": ["ffb_node.node"],
-  "os": ["win32"],
-  "cpu": ["x64"],
-  "repository": { "type": "git", "url": "git+https://github.com/the-haus/ffmpeg-bindings.git", "directory": "packages/node/npm/win32-x64" }
+  "files": [
+    "ffb_node.node"
+  ],
+  "os": [
+    "win32"
+  ],
+  "cpu": [
+    "x64"
+  ]
 }

@@ -1,6 +1,6 @@
 /**
  * Loads the compiled addon: the prebuilt package for this platform
- * (@ffmpeg-bindings/node-<platform>-<arch>), or a local build.
+ * (@muxen/node-<platform>-<arch>), or a local build.
  */
 import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
@@ -30,6 +30,22 @@ function platformId(): string {
 
 let cached: NativeAddon | undefined;
 
+/**
+ * The addon path to use instead of the prebuilt one: MUXEN_ADDON, or the
+ * name from before the rename, FFMPEG_BINDINGS_ADDON (warned about once).
+ */
+function addonOverride(): string | undefined {
+  if (process.env.MUXEN_ADDON) return process.env.MUXEN_ADDON;
+  const old = process.env.FFMPEG_BINDINGS_ADDON;
+  if (old) {
+    process.emitWarning("FFMPEG_BINDINGS_ADDON is deprecated: set MUXEN_ADDON instead.", {
+      type: "DeprecationWarning",
+      code: "MUXEN_DEP_ADDON_ENV",
+    });
+  }
+  return old || undefined;
+}
+
 export function loadAddon(): NativeAddon {
   if (cached) return cached;
   // Both builds: CommonJS has __filename, ESM has import.meta.url.
@@ -38,10 +54,10 @@ export function loadAddon(): NativeAddon {
   const here = dirname(self);
   const id = platformId();
   const errors: string[] = [];
-  const override = process.env.FFMPEG_BINDINGS_ADDON;
+  const override = addonOverride();
   const candidates = [
     ...(override ? [override] : []),
-    `@ffmpeg-bindings/node-${id}`,
+    `@muxen/node-${id}`,
     join(here, "..", "build", "Release", "ffb_node.node"),
     join(here, "..", "..", "build", "Release", "ffb_node.node"),
   ];
@@ -55,7 +71,7 @@ export function loadAddon(): NativeAddon {
     }
   }
   throw new Error(
-    `@ffmpeg-bindings/node has no binary for ${id}. Install the optional dependency @ffmpeg-bindings/node-${id} ` +
+    `@muxen/node has no binary for ${id}. Install the optional dependency @muxen/node-${id} ` +
       `(check that optional dependencies aren't disabled), or build from source with \`pnpm build:native\`.\n` +
       errors.join("\n"),
   );

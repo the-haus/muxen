@@ -1,4 +1,4 @@
-import { thumbnail, thumbnails } from "@ffmpeg-bindings/ffmpeg";
+import { thumbnail, thumbnails } from "muxen";
 // ---cut---
 // #region thumbnail
 // One frame: by default 10 % in (at most 10 s), upright, as JPEG.

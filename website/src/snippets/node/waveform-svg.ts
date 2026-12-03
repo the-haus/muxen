@@ -1,5 +1,5 @@
 import { writeFile } from "node:fs/promises";
-import { waveform } from "@ffmpeg-bindings/node";
+import { waveform } from "@muxen/node";
 // ---cut---
 /** A waveform as an SVG file: one path for the peaks, one for the loudness. */
 async function waveformSvg(path: string, width = 800, height = 120): Promise<string> {

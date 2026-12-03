@@ -1,4 +1,4 @@
-import { canEncode, concat, extractAudio, presets, remux, transcode, trim } from "@ffmpeg-bindings/ffmpeg";
+import { canEncode, concat, extractAudio, presets, remux, transcode, trim } from "muxen";
 declare const a: string, b: string, c: string;
 // ---cut---
 // #region basics

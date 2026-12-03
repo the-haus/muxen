@@ -1,11 +1,11 @@
 # In the browser
 
-`@ffmpeg-bindings/wasm` (also what `@ffmpeg-bindings/ffmpeg` resolves to in a
+`@muxen/web` (also what `muxen` resolves to in a
 browser bundle) runs FFmpeg compiled to WebAssembly, in Web Workers. The page
 never blocks.
 
 ```ts
-import { probe, transcode, thumbnail } from "@ffmpeg-bindings/ffmpeg";
+import { probe, transcode, thumbnail } from "muxen";
 
 const file = input.files![0]!;
 const info = await probe(file);
@@ -63,11 +63,11 @@ Parcel, esbuild with a plugin) copy the worker and the modules for you. If
 yours doesn't, or you serve them from a CDN:
 
 ```ts
-import { configure } from "@ffmpeg-bindings/wasm";
-configure({ wasmBase: "https://cdn.example.com/ffmpeg-bindings/0.1.0/" });
+import { configure } from "@muxen/web";
+configure({ wasmBase: "https://cdn.example.com/muxen/0.1.0/" });
 ```
 
-Copy `node_modules/@ffmpeg-bindings/wasm/wasm/*` there. The modules are
+Copy `node_modules/@muxen/web/wasm/*` there. The modules are
 compiled on first use; call `preload()` early (on page load, or when the user
 picks a file) to hide that.
 

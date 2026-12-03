@@ -1,5 +1,5 @@
 import { writeFile } from "node:fs/promises";
-import { probe, thumbnail, thumbnails } from "@ffmpeg-bindings/node";
+import { probe, thumbnail, thumbnails } from "@muxen/node";
 // ---cut---
 // #region write
 const poster = await thumbnail("talk.mp4", { representative: true, maxSize: 1280, format: "webp" });

@@ -1,8 +1,8 @@
-import { configure, preload, terminate } from "@ffmpeg-bindings/wasm";
+import { configure, preload, terminate } from "@muxen/web";
 // ---cut---
 // Before the first job: where the modules are served from, and how many workers.
 configure({
-  wasmBase: "https://cdn.example.com/ffmpeg-bindings/0.1.0/",
+  wasmBase: "https://cdn.example.com/muxen/0.1.0/",
   maxWorkers: 2,      // single-threaded build: jobs that may run at once
   threadsPerJob: 4,   // threaded build
 });

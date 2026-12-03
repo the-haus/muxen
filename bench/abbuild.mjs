@@ -1,5 +1,6 @@
 // Interleaved A/B of two addon builds, one child process per round (A,B,B,A,…):
 // node bench/abbuild.mjs <a.node> <b.node> "<job name substring>" [rounds=6] [runsPerRound=5]
+// METRIC=cpu compares CPU time instead of wall time.
 // Prints the pooled medians and the median of the per-round B/A ratios (robust to load drift).
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -9,7 +10,7 @@ const one = join(import.meta.dirname, "one.mjs");
 const all = { A: [], B: [] };
 const ratios = [];
 const run = (addon) => {
-  const p = spawnSync(process.execPath, [one, needle, String(per), "json"], { env: { ...process.env, FFMPEG_BINDINGS_ADDON: addon }, encoding: "utf8" });
+  const p = spawnSync(process.execPath, [one, needle, String(per), process.env.METRIC === "cpu" ? "cpu" : "json"], { env: { ...process.env, FFMPEG_BINDINGS_ADDON: addon }, encoding: "utf8" });
   if (p.status) throw new Error(p.stderr);
   return JSON.parse(p.stdout.trim().split("\n").pop());
 };

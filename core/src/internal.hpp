@@ -207,7 +207,10 @@ const AVCodec* findEncoder(const std::string& codec, const std::string& hardware
 // ---------------------------------------------------------------------------
 // Filter graphs
 
+class SlicePool;
+
 struct Graph {
+  std::shared_ptr<SlicePool> pool;  // before `graph`: outlives it
   GraphPtr graph;
   AVFilterContext* src = nullptr;
   AVFilterContext* sink = nullptr;

@@ -313,7 +313,9 @@ Options parse(const json& o, size_t inputCount) {
 struct Defaults { std::string video, audio; };
 
 Defaults defaultsFor(const std::string& fmt) {
-  static const std::map<std::string, Defaults> table = {
+  // Never destroyed: process.exit() runs static destructors while job threads
+  // may still be here (and one first built after init dies first).
+  static const auto& table = *new const std::map<std::string, Defaults>{
       {"mp4", {"h264", "aac"}},    {"mov", {"h264", "aac"}},      {"3gp", {"h264", "aac"}},
       {"ipod", {"", "aac"}},       {"webm", {"vp9", "opus"}},     {"matroska", {"h264", "opus"}},
       {"ogg", {"", "opus"}},       {"opus", {"", "opus"}},        {"mp3", {"", "mp3"}},

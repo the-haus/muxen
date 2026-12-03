@@ -19,7 +19,7 @@ static const char* typeName(AVMediaType t) {
 
 std::string capabilities() {
   static std::once_flag once;
-  static std::string cached;
+  static std::string& cached = *new std::string;  // never destroyed: read by jobs during exit
   std::call_once(once, [] {
     ensureInit();
     json j = json::object();

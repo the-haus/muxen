@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Harness } from "../../../../conformance/suite.js";
 
-const NAMES = [
-  "h264-aac.mp4", "moov-at-end.mp4", "iphone-hevc-rotated.mov", "vp9-opus.webm", "av1.mp4", "hdr10-hevc.mp4",
-  "two-audio.mkv", "sine.mp3", "stereo.wav", "voice.m4a", "burst.wav", "still.png", "truncated.mp4", "garbage.bin",
-];
+// Every fixture in fixtures/media, listed at build time (nothing is imported:
+// the files themselves come from the dev server).
+const NAMES = Object.keys(import.meta.glob("../../../../fixtures/media/*", { query: "?url" })).map((p) => p.split("/").pop()!);
 
 // Fixtures come from the dev server (publicDir) and are handed over as Files,
 // the way a page gets them from an <input type=file>.

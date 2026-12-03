@@ -124,8 +124,7 @@ Result thumbnail(Job& job, const Input& input, const std::string& options) {
   if (!exact) dec->skip_frame = AVDISCARD_NONKEY;
 
   if (!cover && at > 0) {
-    int64_t ts = static_cast<int64_t>((base + at) * AV_TIME_BASE);
-    avformat_seek_file(in.fmt, -1, INT64_MIN, ts, ts, 0);
+    seekBefore(job, in.fmt, idx, base + at);
   }
 
   int rot = autoRotate && !cover ? InputFile::rotation(st) : 0;

@@ -731,6 +731,57 @@ std::string joinFilters(const std::vector<std::string>& parts) {
   return out;
 }
 
+bool seekBefore(Job& job, AVFormatContext* fmt, int stream, double seconds) {
+  JobScope scope(job);
+  auto seek = [&](int64_t ts) { return avformat_seek_file(fmt, -1, INT64_MIN, ts, ts, 0) >= 0; };
+  int64_t target = static_cast<int64_t>(seconds * AV_TIME_BASE);
+  bool video = stream >= 0 && stream < static_cast<int>(fmt->nb_streams) &&
+               fmt->streams[stream]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO &&
+               !(fmt->streams[stream]->disposition & AV_DISPOSITION_ATTACHED_PIC);
+  if (!video) return seek(target);
+  AVStream* st = fmt->streams[stream];
+  int64_t first = fmt->start_time != AV_NOPTS_VALUE ? fmt->start_time : 0;
+  // Within a second of the start, decoding from the start is cheap, and the
+  // only way for inputs that can't seek back once read (a single image file).
+  if (target - first < AV_TIME_BASE) return true;
+  PacketPtr pkt = makePacket();
+  // The first keyframe of `stream` from the current position, in seconds; NAN if none.
+  auto firstKey = [&]() {
+    for (int n = 0; n < 100000; n++) {
+      if (av_read_frame(fmt, pkt.get()) < 0) break;
+      bool hit = pkt->stream_index == stream && (pkt->flags & AV_PKT_FLAG_KEY);
+      double t = hit ? toSeconds(pkt->pts != AV_NOPTS_VALUE ? pkt->pts : pkt->dts, st->time_base) : NAN;
+      av_packet_unref(pkt.get());
+      if (hit) return t;
+    }
+    return static_cast<double>(NAN);
+  };
+  // MPEG-TS (and other formats FFmpeg searches by timestamp) index every
+  // packet as a keyframe, so a seek can land just past the keyframe that the
+  // target needs. Step back until the first keyframe is at or before it.
+  double back = 0;
+  for (int attempt = 0; attempt < 12; attempt++) {
+    int64_t ts = std::max(first, target - static_cast<int64_t>(back * AV_TIME_BASE));
+    if (!seek(ts)) {
+      // A failed seek may still have read ahead (the generic seek of image
+      // pipes reads to build its index): go back to the start if possible.
+      if (!seek(first) && !(fmt->iformat->flags & AVFMT_NO_BYTE_SEEK)) avformat_seek_file(fmt, -1, 0, 0, 0, AVSEEK_FLAG_BYTE);
+      return false;
+    }
+    double key = firstKey();
+    if (std::isfinite(key) && key <= seconds + 1e-3) return seek(ts);
+    if (ts == first) {
+      if (!std::isfinite(key)) return seek(ts);  // no keyframe at all: nothing better to find
+      // Even the start lands past it: back to the first byte, where the format allows.
+      if (!(fmt->iformat->flags & AVFMT_NO_BYTE_SEEK) && avformat_seek_file(fmt, -1, 0, 0, 0, AVSEEK_FLAG_BYTE) >= 0) return true;
+      return seek(ts);
+    }
+    // Past the target's keyframe, or past the last one (the target is near the end).
+    back = std::max(back * 2, std::isfinite(key) ? std::max(1.0, key - seconds) : 1.0);
+  }
+  return seek(first);
+}
+
 void discardOthers(AVFormatContext* fmt, std::initializer_list<int> keep) {
   for (unsigned i = 0; i < fmt->nb_streams; i++) {
     bool k = false;

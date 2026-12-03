@@ -22,8 +22,7 @@ class StreamReader : public Reader {
     end_ = optTime(o, "end");
     if (auto d = optTime(o, "duration")) end_ = start_.value_or(0) + *d;
     if (start_ && *start_ > 0) {
-      int64_t ts = static_cast<int64_t>((base_ + *start_) * AV_TIME_BASE);
-      avformat_seek_file(in_.fmt, -1, INT64_MIN, ts, ts, 0);
+      seekBefore(job_, in_.fmt, idx_, base_ + *start_);
     }
   }
 

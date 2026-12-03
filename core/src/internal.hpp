@@ -217,6 +217,14 @@ std::string fitFilter(int width, int height, const std::string& fit);
 std::string fmtDouble(double v);
 std::string joinFilters(const std::vector<std::string>& parts);
 
+/// Seeks to `seconds` (the input's own clock) so that decoding `stream` from
+/// there reaches its frame at `seconds`: the first keyframe after the seek
+/// point is at or before it. Some demuxers (MPEG-TS) land past the keyframe
+/// before the target; those are sought again further back. For audio (or
+/// `stream` < 0) a plain seek. False when the input can't seek: read it from
+/// the start instead.
+bool seekBefore(Job& job, AVFormatContext* fmt, int stream, double seconds);
+
 /// Every stream but `keep` is skipped by the demuxer: no wasted reads.
 void discardOthers(AVFormatContext* fmt, std::initializer_list<int> keep);
 

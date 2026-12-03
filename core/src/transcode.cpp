@@ -1088,9 +1088,7 @@ void Engine::runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const S
     for (auto& [i, ost] : subtitleCopies_) { (void)ost; subIn.push_back(fmt->streams[i]); }
 
   if (seg.start && *seg.start > 0) {
-    int64_t ts = static_cast<int64_t>(cut * AV_TIME_BASE);
-    JobScope scope(job_);
-    if (avformat_seek_file(fmt, -1, INT64_MIN, ts, ts, 0) < 0) {
+    if (!seekBefore(job_, fmt, vIdx, cut)) {
       // Unseekable input: decode from the start; the trim filter discards.
       job_.log(AV_LOG_VERBOSE, "ffb: input not seekable, reading from the start");
     }

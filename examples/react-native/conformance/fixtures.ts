@@ -3,7 +3,9 @@ import { Asset } from "expo-asset";
 /** Every fixture the conformance suite names, bundled with the app. */
 const MODULES: Record<string, number> = {
   "av1.mp4": require("../assets/fixtures/av1.mp4"),
+  "bad-utf8-tag.mp3": require("../assets/fixtures/bad-utf8-tag.mp3"),
   "burst.wav": require("../assets/fixtures/burst.wav"),
+  "dts-no-sample-format.wav": require("../assets/fixtures/dts-no-sample-format.wav"),
   "garbage.bin": require("../assets/fixtures/garbage.bin"),
   "h264-aac.mp4": require("../assets/fixtures/h264-aac.mp4"),
   "hdr10-hevc.mp4": require("../assets/fixtures/hdr10-hevc.mp4"),

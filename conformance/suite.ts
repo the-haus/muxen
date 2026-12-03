@@ -366,6 +366,38 @@ export function conformance(api: Api, h: Harness) {
     }
   });
 
+  describe("hostile input", () => {
+    // Each of these crashed, hung or threw a non-media error in the core once.
+    run("a WAV whose codec never names a sample format", async () => {
+      // Says DTS, holds noise: the decoder has no sample format until a frame decodes.
+      await rejectsWith(expect, api.waveform(fixture("dts-no-sample-format.wav")), InvalidInputError);
+    });
+    run("tags that aren't UTF-8", async () => {
+      const r = await api.probe(fixture("bad-utf8-tag.mp3"));
+      expect(r.format.tags.artist).toBe("Fix\uFFFDure");
+    });
+    run("a decoder that fails while draining", async () => {
+      // truncated.mp4's last access unit is cut: the decoder errors at the flush.
+      let n = 0;
+      for await (const _ of api.frames(fixture("truncated.mp4"), { width: 32, pixelFormat: "gray" })) n++;
+      expect(n).toBeGreaterThan(0);
+    }, 20_000);
+    run("options out of range", async () => {
+      await rejectsWith(expect, api.thumbnail(fixture("h264-aac.mp4"), { at: "xms" }), InvalidArgumentError);
+      await rejectsWith(expect, api.thumbnail(fixture("h264-aac.mp4"), { at: 1e300 }), InvalidArgumentError);
+      await rejectsWith(expect, api.waveform(fixture("stereo.wav"), { buckets: 1e20 }), InvalidArgumentError);
+      await rejectsWith(expect, api.frames(fixture("h264-aac.mp4"), { fps: 1e9 }).info(), InvalidArgumentError);
+      await rejectsWith(expect, api.frames(fixture("h264-aac.mp4"), { width: 30000, height: 30000 }).info(), InvalidArgumentError);
+      await rejectsWith(expect, api.samples(fixture("stereo.wav"), { sampleRate: 0 }).info(), InvalidArgumentError);
+    });
+    run("limits.maxOutputBytes is a hard bound", async () => {
+      // A stream copy of 743887 bytes: the trailer used to slip past the check.
+      await rejectsWith(expect, api.transcode(fixture("h264-aac.mp4"), { limits: { maxOutputBytes: 740000 } }), LimitError);
+      const r = await api.transcode(fixture("h264-aac.mp4"), { limits: { maxOutputBytes: 750000 } });
+      expect(r.data!.length).toBeLessThanOrEqual(750000);
+    });
+  });
+
   describe("capabilities", () => {
     run("lists what the build can do", async () => {
       const caps = await api.capabilities();

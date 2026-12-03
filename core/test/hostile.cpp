@@ -1,0 +1,283 @@
+// Engine-level hardening tests for the core: hostile inputs and options,
+// cancellation and failing I/O at every point of every task. Each case must
+// end in a typed ffb::Error (or a result) within a few seconds; anything
+// else (another exception, a crash, a hang, a leak) is a failure.
+//
+//   ffb-test <fixtures/media> [only cases whose name contains this]
+//
+// Built with -DFFB_TESTS=ON; run by core/test/run.sh, which also runs it
+// under `leaks --atExit` (macOS) and ASan when those builds exist.
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "ffb/ffb.hpp"
+
+namespace {
+
+std::string gMedia, gFilter;
+int gFailures = 0, gCases = 0;
+
+std::vector<uint8_t> slurp(const std::string& name) {
+  std::ifstream f(gMedia + "/" + name, std::ios::binary);
+  if (!f) {
+    std::fprintf(stderr, "missing fixture %s\n", name.c_str());
+    std::exit(2);
+  }
+  return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+/// Bytes from memory that cancel the job, or fail, after `after` reads.
+class TrapSource final : public ffb::ByteSource {
+ public:
+  enum Mode { Cancel, Fail };
+  TrapSource(const std::vector<uint8_t>& d, ffb::Job& job, int after, Mode mode) : view_(d.data(), d.size()), job_(job), after_(after), mode_(mode) {}
+  int read(uint8_t* buf, int size) override {
+    if (++reads_ > after_) {
+      if (mode_ == Cancel) job_.cancel();
+      else return -1;
+    }
+    // Small reads: many chances to trip in every stage.
+    return view_.read(buf, std::min(size, 4096));
+  }
+  int64_t seek(int64_t o, int w) override { return view_.seek(o, w); }
+  int64_t size() override { return view_.size(); }
+  bool seekable() const override { return true; }
+  int reads_ = 0;
+
+ private:
+  ffb::MemorySource view_;
+  ffb::Job& job_;
+  int after_;
+  Mode mode_;
+};
+
+/// A sink that fails after `after` writes.
+class TrapSink final : public ffb::ByteSink {
+ public:
+  explicit TrapSink(int after) : after_(after) {}
+  int write(const uint8_t*, int size) override {
+    if (++writes_ > after_) return -1;
+    bytes += size;
+    return 0;
+  }
+  int writes_ = 0;
+  int64_t bytes = 0;
+
+ private:
+  int after_;
+};
+
+enum class Expect { Ok, Error, Any };
+
+/// Runs `fn`; it must return or throw an ffb::Error (of `code` if given), within `seconds`.
+void expect(const std::string& name, Expect e, std::function<void()> fn, const char* code = nullptr, double seconds = 10) {
+  if (!gFilter.empty() && name.find(gFilter) == std::string::npos) return;
+  gCases++;
+  auto t0 = std::chrono::steady_clock::now();
+  std::string got;
+  bool ok = true;
+  try {
+    fn();
+    got = "ok";
+    if (e == Expect::Error) ok = false;
+  } catch (const ffb::Error& err) {
+    got = std::string(ffb::codeName(err.code)) + ": " + std::string(err.what()).substr(0, 120);
+    if (e == Expect::Ok) ok = false;
+    if (code && std::strcmp(code, ffb::codeName(err.code)) != 0) ok = false;
+  } catch (const std::exception& ex) {
+    got = std::string("non-ffb exception: ") + ex.what();
+    ok = false;
+  } catch (...) {
+    got = "unknown exception";
+    ok = false;
+  }
+  double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  if (s > seconds) {
+    ok = false;
+    got += " (took " + std::to_string(s) + " s)";
+  }
+  if (!ok) {
+    gFailures++;
+    std::printf("FAIL %s → %s\n", name.c_str(), got.c_str());
+  } else if (std::getenv("FFB_TEST_VERBOSE")) {
+    std::printf("ok   %s → %s (%.2f s)\n", name.c_str(), got.c_str(), s);
+  }
+}
+
+ffb::Input mem(const std::vector<uint8_t>& d) {
+  ffb::Input in;
+  in.source = std::make_shared<ffb::MemorySource>(d.data(), d.size());
+  return in;
+}
+
+size_t drain(ffb::Reader& r, size_t max = SIZE_MAX) {
+  (void)r.info();
+  size_t n = 0;
+  while (n < max && r.next()) n++;
+  return n;
+}
+
+// Every task once over `in` (built fresh by `make` for each run). A task
+// whose job was cancelled must end in ABORTED: no result, no other error.
+void everyTask(const std::string& name, const std::function<ffb::Input(ffb::Job&)>& make, Expect e, const char* code = nullptr) {
+  auto run = [&](const std::function<void(ffb::Job&)>& task) {
+    return [&make, task] {
+      ffb::Job j;
+      try {
+        task(j);
+      } catch (const ffb::Error& err) {
+        if (j.cancelled() && err.code != ffb::Code::Aborted)
+          throw std::runtime_error(std::string("cancelled, but ended in ") + ffb::codeName(err.code) + ": " + err.what());
+        throw;
+      }
+      if (j.cancelled()) throw std::runtime_error("returned a result after cancel()");
+    };
+  };
+  (void)make;
+  expect(name + " probe", e, run([&](ffb::Job& j) { ffb::probe(j, make(j), ""); }), code);
+  expect(name + " thumbnail", e, run([&](ffb::Job& j) { ffb::thumbnail(j, make(j), R"({"maxSize":64})"); }), code);
+  expect(name + " waveform", e, run([&](ffb::Job& j) { ffb::waveform(j, make(j), R"({"buckets":16})"); }), code);
+  expect(name + " transcode", e, run([&](ffb::Job& j) {
+    ffb::transcode(j, {make(j)}, ffb::Output{}, R"({"video":{"codec":"h264","maxSize":64},"end":1})");
+  }), code);
+  expect(name + " frames", e, run([&](ffb::Job& j) { auto r = ffb::openFrames(j, make(j), R"({"maxSize":32})"); drain(*r); }), code);
+  expect(name + " samples", e, run([&](ffb::Job& j) { auto r = ffb::openSamples(j, make(j), ""); drain(*r); }), code);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  gMedia = argc > 1 ? argv[1] : "fixtures/media";
+  gFilter = argc > 2 ? argv[2] : "";  // run only the cases whose name contains this
+  auto mp4 = slurp("h264-aac.mp4");
+  auto webm = slurp("vp9-opus.webm");
+
+  // -- regressions: each of these crashed, hung or escaped as a non-ffb exception.
+  {
+    // A WAV that says DTS: no sample format until a frame decodes. Was a null
+    // char* appended to a std::string in audioSourceArgs (SEGV).
+    auto d = slurp("dts-no-sample-format.wav");
+    expect("dts-no-sample-format waveform", Expect::Error, [&] { ffb::Job j; ffb::waveform(j, mem(d), ""); }, "INVALID_INPUT");
+    expect("dts-no-sample-format transcode", Expect::Any, [&] { ffb::Job j; ffb::transcode(j, {mem(d)}, ffb::Output{}, R"({"format":"mp3"})"); });
+    expect("dts-no-sample-format samples", Expect::Any, [&] { ffb::Job j; auto r = ffb::openSamples(j, mem(d), ""); drain(*r); });
+  }
+  {
+    // A corrupt last access unit: the decoder errors while draining. next() spun for ever.
+    auto d = slurp("truncated.mp4");
+    expect("truncated frames ends", Expect::Ok, [&] { ffb::Job j; auto r = ffb::openFrames(j, mem(d), R"({"maxSize":32})"); drain(*r); }, nullptr, 5);
+  }
+  {
+    // Tags with invalid UTF-8: json::dump threw type_error.316.
+    auto d = slurp("bad-utf8-tag.mp3");
+    expect("bad-utf8-tag probe", Expect::Ok, [&] { ffb::Job j; ffb::probe(j, mem(d), ""); });
+  }
+  // Hostile options: UB (float-cast-overflow), std::invalid_argument, json::type_error, huge allocations.
+  for (const char* o : {R"({"at":"xms"})", R"({"at":"1e999ms"})", R"({"at":1e300})", R"({"width":"abc"})", R"({"width":1e20})",
+                        R"({"quality":1e10})", R"({"width":30000,"height":30000})", R"({"maxSize":-1})"}) {
+    expect(std::string("thumbnail options ") + o, Expect::Error, [&] { ffb::Job j; ffb::thumbnail(j, mem(mp4), o); }, "INVALID_ARGUMENT");
+  }
+  for (const char* o : {R"({"buckets":1e20})", R"({"start":1e300})", R"({"channel":1e20})", R"({"end":"ms"})"}) {
+    expect(std::string("waveform options ") + o, Expect::Error, [&] { ffb::Job j; ffb::waveform(j, mem(webm), o); }, "INVALID_ARGUMENT");
+  }
+  for (const char* o : {R"({"fps":1e9})", R"({"fps":0})", R"({"width":30000,"height":30000})", R"({"start":1e300})", R"({"width":-5})"}) {
+    expect(std::string("frames options ") + o, Expect::Error, [&] { ffb::Job j; auto r = ffb::openFrames(j, mem(mp4), o); drain(*r); }, "INVALID_ARGUMENT");
+  }
+  for (const char* o : {R"({"sampleRate":0})", R"({"sampleRate":2e9})", R"({"chunkSize":2e9})", R"({"channels":1e6})"}) {
+    expect(std::string("samples options ") + o, Expect::Error, [&] { ffb::Job j; auto r = ffb::openSamples(j, mem(webm), o); drain(*r); }, "INVALID_ARGUMENT");
+  }
+  for (const char* o : {R"({"start":1e300})", R"({"video":{"width":1e9}})", R"({"video":{"keyframeInterval":1e300}})",
+                        R"({"audio":{"sampleRate":0}})", R"({"limits":{"maxOutputBytes":-1}})", R"({"segments":[{"start":1e300}]})"}) {
+    expect(std::string("transcode options ") + o, Expect::Error, [&] { ffb::Job j; ffb::transcode(j, {mem(mp4)}, ffb::Output{}, o); }, "INVALID_ARGUMENT");
+  }
+  // limits.maxOutputBytes is a hard bound on the output, trailer included
+  // (a 743887-byte copy came back under a 740000 limit).
+  expect("maxOutputBytes in memory", Expect::Error, [&] {
+    ffb::Job j;
+    ffb::transcode(j, {mem(mp4)}, ffb::Output{}, R"({"limits":{"maxOutputBytes":740000}})");
+  }, "LIMIT");
+  expect("maxOutputBytes to a sink", Expect::Error, [&] {
+    ffb::Job j;
+    ffb::Output out;
+    auto sink = std::make_shared<TrapSink>(1 << 30);
+    out.sink = sink;
+    out.format = "mp4";
+    try {
+      ffb::transcode(j, {mem(mp4)}, out, R"({"limits":{"maxOutputBytes":100000}})");
+    } catch (...) {
+      if (sink->bytes > 100000) throw std::runtime_error("the sink got " + std::to_string(sink->bytes) + " bytes");
+      throw;
+    }
+  }, "LIMIT");
+  expect("maxOutputBytes fits", Expect::Ok, [&] {
+    ffb::Job j;
+    auto r = ffb::transcode(j, {mem(mp4)}, ffb::Output{}, R"({"limits":{"maxOutputBytes":750000}})");
+    if (r.bytes.size() > 750000) throw std::runtime_error("output over the limit");
+  });
+
+  // -- cancellation at every read, for every task: ABORTED (or done), no leak.
+  for (int after : {0, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89}) {
+    everyTask("cancel after " + std::to_string(after) + " reads", [&](ffb::Job& j) {
+      ffb::Input in;
+      in.source = std::make_shared<TrapSource>(mp4, j, after, TrapSource::Cancel);
+      return in;
+    }, Expect::Any, nullptr);
+  }
+  // A source that fails mid-stream: IO / INVALID_INPUT or a partial result, no leak.
+  for (int after : {0, 1, 3, 8, 21, 55}) {
+    everyTask("read error after " + std::to_string(after) + " reads", [&](ffb::Job& j) {
+      ffb::Input in;
+      in.source = std::make_shared<TrapSource>(webm, j, after, TrapSource::Fail);
+      return in;
+    }, Expect::Any, nullptr);
+  }
+  // Cancelled from the progress callback (the encoder thread is running).
+  expect("cancel from progress", Expect::Error, [&] {
+    ffb::Job j;
+    j.progressInterval = 0;
+    j.onProgress = [&](const ffb::Progress&) { j.cancel(); };
+    ffb::transcode(j, {mem(mp4)}, ffb::Output{}, R"({"video":"h264"})");
+  }, "ABORTED");
+  // Cancelled from another thread, mid-encode.
+  expect("cancel from another thread", Expect::Any, [&] {
+    ffb::Job j;
+    std::thread t([&] { std::this_thread::sleep_for(std::chrono::milliseconds(30)); j.cancel(); });
+    try {
+      ffb::transcode(j, {mem(mp4)}, ffb::Output{}, R"({"video":"vp9","format":"webm"})");
+    } catch (...) {
+      t.join();
+      throw;
+    }
+    t.join();
+  });
+  // A sink that fails after k writes: IO, no leak.
+  for (int after : {0, 1, 2, 5}) {
+    expect("sink fails after " + std::to_string(after) + " writes", Expect::Error, [&] {
+      ffb::Job j;
+      ffb::Output out;
+      out.sink = std::make_shared<TrapSink>(after);
+      out.format = "matroska";
+      ffb::transcode(j, {mem(mp4)}, out, R"({"video":"h264"})");
+    }, "IO");
+  }
+  // Readers abandoned mid-stream, and next() after cancel.
+  expect("frames abandoned", Expect::Ok, [&] { ffb::Job j; auto r = ffb::openFrames(j, mem(mp4), ""); drain(*r, 2); });
+  expect("samples abandoned", Expect::Ok, [&] { ffb::Job j; auto r = ffb::openSamples(j, mem(webm), ""); drain(*r, 2); });
+  expect("next after cancel", Expect::Error, [&] {
+    ffb::Job j;
+    auto r = ffb::openFrames(j, mem(mp4), "");
+    r->next();
+    j.cancel();
+    r->next();
+  }, "ABORTED");
+
+  std::printf("%d/%d cases passed\n", gCases - gFailures, gCases);
+  return gFailures ? 1 : 0;
+}

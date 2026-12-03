@@ -1,0 +1,278 @@
+// Readers: decoded video frames or audio samples, pulled one at a time.
+// The TS layer wraps next() as an async iterator; nothing is read ahead
+// beyond what the decoder needs, so a consumer that stops early stops the work.
+
+#include "internal.hpp"
+
+namespace ffb {
+
+namespace {
+
+class StreamReader : public Reader {
+ public:
+  StreamReader(Job& job, const Input& input, AVMediaType type, const json& o)
+      : job_(job), in_(job, input, true), type_(type) {
+    idx_ = in_.bestStream(type, opt<int>(o, "stream", -1));
+    if (idx_ < 0) throw Error(Code::NoStream, type == AVMEDIA_TYPE_VIDEO ? "the input has no video" : "the input has no audio");
+    st_ = in_.fmt->streams[idx_];
+    discardOthers(in_.fmt, {idx_});
+    dec_ = openDecoder(job, st_);
+    base_ = in_.fmt->start_time != AV_NOPTS_VALUE ? static_cast<double>(in_.fmt->start_time) / AV_TIME_BASE : 0;
+    start_ = optTime(o, "start");
+    end_ = optTime(o, "end");
+    if (auto d = optTime(o, "duration")) end_ = start_.value_or(0) + *d;
+    if (start_ && *start_ > 0) {
+      int64_t ts = static_cast<int64_t>((base_ + *start_) * AV_TIME_BASE);
+      avformat_seek_file(in_.fmt, -1, INT64_MIN, ts, ts, 0);
+    }
+  }
+
+  std::optional<Frame> next() override {
+    JobScope scope(job_);
+    while (true) {
+      job_.throwIfCancelled();
+      if (graph_.graph) {
+        int r = av_buffersink_get_frame(graph_.sink, out_.get());
+        if (r >= 0) {
+          Frame f = convert(out_.get(), av_buffersink_get_time_base(graph_.sink));
+          av_frame_unref(out_.get());
+          return f;
+        }
+        if (r == AVERROR_EOF) return std::nullopt;
+        if (r != AVERROR(EAGAIN)) check(job_, r, Code::Internal, "filtering");
+      }
+      if (drained_) {
+        if (!graph_.graph) return std::nullopt;
+        continue;
+      }
+      // Decode one more frame into the graph.
+      int r = avcodec_receive_frame(dec_.get(), frame_.get());
+      if (r >= 0) {
+        frame_->pts = frame_->best_effort_timestamp;
+        if (!graph_.graph) graph_ = buildGraph(job_, type_ == AVMEDIA_TYPE_VIDEO ? "buffer" : "abuffer", sourceArgs(), type_ == AVMEDIA_TYPE_VIDEO ? "buffersink" : "abuffersink", chain());
+        configureSink();
+        check(job_, av_buffersrc_add_frame_flags(graph_.src, frame_.get(), AV_BUFFERSRC_FLAG_KEEP_REF), Code::Internal, "filter input");
+        av_frame_unref(frame_.get());
+        continue;
+      }
+      if (r == AVERROR_EOF) {
+        drained_ = true;
+        if (graph_.graph) (void)av_buffersrc_add_frame(graph_.src, nullptr);
+        continue;
+      }
+      if (r != AVERROR(EAGAIN)) {
+        job_.log(AV_LOG_WARNING, "ffb: decode error: " + averrString(r));
+      }
+      // Feed a packet.
+      if (sentEof_) { drained_ = true; continue; }
+      int ret = av_read_frame(in_.fmt, pkt_.get());
+      if (ret < 0) {
+        if (job_.cancelled()) throw Error(Code::Aborted, "aborted");
+        avcodec_send_packet(dec_.get(), nullptr);
+        sentEof_ = true;
+        continue;
+      }
+      if (pkt_->stream_index == idx_) avcodec_send_packet(dec_.get(), pkt_.get());
+      av_packet_unref(pkt_.get());
+    }
+  }
+
+ protected:
+  Job& job_;
+  InputFile in_;
+  AVMediaType type_;
+  int idx_ = -1;
+  AVStream* st_ = nullptr;
+  CodecPtr dec_;
+  Graph graph_;
+  FramePtr frame_ = makeFrame();
+  FramePtr out_ = makeFrame();
+  PacketPtr pkt_ = makePacket();
+  bool sentEof_ = false, drained_ = false, sinkConfigured_ = false;
+  double base_ = 0;
+  std::optional<double> start_, end_;
+
+  std::string trimFilter(const char* name) const {
+    std::vector<std::string> f;
+    if (start_ || end_) {
+      std::string t = std::string(name) + "=start=" + fmtDouble(base_ + start_.value_or(0));
+      if (end_) t += ":end=" + fmtDouble(base_ + *end_);
+      f.push_back(t);
+    }
+    // Times reported from the start of the input, whatever its clock.
+    f.push_back(std::string(type_ == AVMEDIA_TYPE_VIDEO ? "setpts" : "asetpts") + "=PTS-" + fmtDouble(base_) + "/TB");
+    return joinFilters(f);
+  }
+  virtual std::string sourceArgs() = 0;
+  virtual std::string chain() = 0;
+  virtual void configureSink() {}
+  virtual Frame convert(AVFrame* f, AVRational tb) = 0;
+};
+
+// ---------------------------------------------------------------------------
+
+class FrameReader final : public StreamReader {
+ public:
+  FrameReader(Job& job, const Input& input, const json& o) : StreamReader(job, input, AVMEDIA_TYPE_VIDEO, o) {
+    std::string pf = opt<std::string>(o, "pixelFormat", "rgba");
+    pix_ = av_get_pix_fmt(pf.c_str());
+    if (pix_ == AV_PIX_FMT_NONE) throw Error(Code::InvalidArgument, "unknown pixelFormat '" + pf + "'");
+    fps_ = o.contains("fps") && !o["fps"].is_null() ? std::optional<double>(o["fps"].get<double>()) : std::nullopt;
+    if (opt<bool>(o, "keyframesOnly", false)) dec_->skip_frame = AVDISCARD_NONKEY;
+    int rot = opt<bool>(o, "autoRotate", true) ? InputFile::rotation(st_) : 0;
+    rotation_ = rot;
+    int sw = dec_->width, sh = dec_->height;
+    AVRational sar = av_guess_sample_aspect_ratio(in_.fmt, st_, nullptr);
+    if (sar.num > 0 && sar.den > 0 && sar.num != sar.den) sw = static_cast<int>(std::lround(sw * av_q2d(sar)));
+    if (rot == 90 || rot == 270) std::swap(sw, sh);
+    double w = sw, h = sh;
+    auto W = o.contains("width") && !o["width"].is_null() ? o["width"].get<int>() : 0;
+    auto H = o.contains("height") && !o["height"].is_null() ? o["height"].get<int>() : 0;
+    int maxW = opt<int>(o, "maxWidth", opt<int>(o, "maxSize", 0));
+    int maxH = opt<int>(o, "maxHeight", opt<int>(o, "maxSize", 0));
+    fit_ = opt<std::string>(o, "fit", "inside");
+    if (W && H) {
+      if (fit_ == "inside") { double s = std::min(W / w, H / h); w *= s; h *= s; }
+      else { w = W; h = H; }
+    } else if (W) { h = h * W / w; w = W; }
+    else if (H) { w = w * H / h; h = H; }
+    double s = 1;
+    if (maxW > 0 && w > maxW) s = std::min(s, maxW / w);
+    if (maxH > 0 && h > maxH) s = std::min(s, maxH / h);
+    width_ = std::max(1, static_cast<int>(std::lround(w * s)));
+    height_ = std::max(1, static_cast<int>(std::lround(h * s)));
+    const AVPixFmtDescriptor* d = av_pix_fmt_desc_get(pix_);
+    if (d && (d->log2_chroma_w || d->log2_chroma_h)) { width_ += width_ & 1; height_ += height_ & 1; }
+    AVRational fr = av_guess_frame_rate(in_.fmt, st_, nullptr);
+    srcFps_ = fr.num > 0 && fr.den > 0 ? av_q2d(fr) : 0;
+  }
+
+  std::string info() override {
+    json j = json::object();
+    j["width"] = width_;
+    j["height"] = height_;
+    j["pixelFormat"] = av_get_pix_fmt_name(pix_);
+    j["frameRate"] = fps_ ? json(*fps_) : srcFps_ > 0 ? json(srcFps_) : json(nullptr);
+    j["rotation"] = rotation_;
+    j["duration"] = in_.duration() > 0 ? json(in_.duration()) : json(nullptr);
+    j["stream"] = idx_;
+    return j.dump();
+  }
+
+ private:
+  AVPixelFormat pix_;
+  std::optional<double> fps_;
+  double srcFps_ = 0;
+  int width_ = 0, height_ = 0, rotation_ = 0;
+  std::string fit_;
+
+  std::string sourceArgs() override { return videoSourceArgs(dec_.get(), st_->time_base); }
+  std::string chain() override {
+    std::vector<std::string> f{trimFilter("trim")};
+    if (rotation_) f.push_back(rotationFilter(rotation_));
+    f.push_back(fitFilter(width_, height_, fit_ == "inside" ? "fill" : fit_));
+    f.push_back("setsar=1");
+    if (fps_) f.push_back("fps=" + fmtDouble(*fps_));
+    f.push_back(std::string("format=") + av_get_pix_fmt_name(pix_));
+    return joinFilters(f);
+  }
+  Frame convert(AVFrame* f, AVRational tb) override {
+    Frame out;
+    out.time = f->pts == AV_NOPTS_VALUE ? 0 : f->pts * av_q2d(tb);
+    out.duration = f->duration > 0 ? f->duration * av_q2d(tb) : (fps_ ? 1.0 / *fps_ : srcFps_ > 0 ? 1.0 / srcFps_ : 0);
+    out.width = f->width;
+    out.height = f->height;
+    out.keyframe = (f->flags & AV_FRAME_FLAG_KEY) != 0;
+    out.format = av_get_pix_fmt_name(static_cast<AVPixelFormat>(f->format));
+    int size = av_image_get_buffer_size(static_cast<AVPixelFormat>(f->format), f->width, f->height, 1);
+    if (size < 0) check(job_, size, Code::Internal, "frame size");
+    out.data.resize(size);
+    av_image_copy_to_buffer(out.data.data(), size, f->data, f->linesize, static_cast<AVPixelFormat>(f->format), f->width, f->height, 1);
+    // Plane offsets in the packed buffer.
+    int linesizes[4] = {0};
+    av_image_fill_linesizes(linesizes, static_cast<AVPixelFormat>(f->format), f->width);
+    const AVPixFmtDescriptor* d = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(f->format));
+    int offset = 0;
+    int planes = av_pix_fmt_count_planes(static_cast<AVPixelFormat>(f->format));
+    for (int p = 0; p < planes; p++) {
+      out.planes.push_back(offset);
+      int h = (p == 1 || p == 2) && d ? AV_CEIL_RSHIFT(f->height, d->log2_chroma_h) : f->height;
+      offset += linesizes[p] * h;
+    }
+    return out;
+  }
+};
+
+// ---------------------------------------------------------------------------
+
+class SampleReader final : public StreamReader {
+ public:
+  SampleReader(Job& job, const Input& input, const json& o) : StreamReader(job, input, AVMEDIA_TYPE_AUDIO, o) {
+    rate_ = opt<int>(o, "sampleRate", dec_->sample_rate > 0 ? dec_->sample_rate : 48000);
+    channels_ = opt<int>(o, "channels", dec_->ch_layout.nb_channels > 0 ? dec_->ch_layout.nb_channels : 2);
+    if (channels_ < 1 || channels_ > 16) throw Error(Code::InvalidArgument, "channels must be 1–16");
+    std::string fmt = opt<std::string>(o, "format", "f32");
+    if (fmt == "f32" || fmt == "f32le" || fmt == "float") { sf_ = AV_SAMPLE_FMT_FLT; fmtName_ = "f32"; }
+    else if (fmt == "s16" || fmt == "s16le") { sf_ = AV_SAMPLE_FMT_S16; fmtName_ = "s16"; }
+    else throw Error(Code::InvalidArgument, "format must be f32 or s16");
+    chunk_ = opt<int>(o, "chunkSize", 0);
+    if (chunk_ < 0) throw Error(Code::InvalidArgument, "chunkSize must be ≥ 0");
+  }
+
+  std::string info() override {
+    json j = json::object();
+    j["sampleRate"] = rate_;
+    j["channels"] = channels_;
+    j["format"] = fmtName_;
+    j["duration"] = in_.duration() > 0 ? json(in_.duration()) : json(nullptr);
+    j["stream"] = idx_;
+    return j.dump();
+  }
+
+ private:
+  int rate_ = 48000, channels_ = 2, chunk_ = 0;
+  AVSampleFormat sf_ = AV_SAMPLE_FMT_FLT;
+  std::string fmtName_;
+
+  std::string sourceArgs() override { return audioSourceArgs(dec_.get(), st_->time_base); }
+  std::string chain() override {
+    AVChannelLayout l{};
+    av_channel_layout_default(&l, channels_);
+    char name[128] = {0};
+    av_channel_layout_describe(&l, name, sizeof name);
+    av_channel_layout_uninit(&l);
+    return joinFilters({trimFilter("atrim"), "aresample=" + std::to_string(rate_),
+                        std::string("aformat=sample_fmts=") + av_get_sample_fmt_name(sf_) + ":channel_layouts=" + name});
+  }
+  void configureSink() override {
+    if (!sinkConfigured_ && chunk_ > 0) av_buffersink_set_frame_size(graph_.sink, chunk_);
+    sinkConfigured_ = true;
+  }
+  Frame convert(AVFrame* f, AVRational tb) override {
+    Frame out;
+    out.time = f->pts == AV_NOPTS_VALUE ? 0 : f->pts * av_q2d(tb);
+    out.samples = f->nb_samples;
+    out.channels = f->ch_layout.nb_channels;
+    out.sampleRate = f->sample_rate;
+    out.duration = static_cast<double>(f->nb_samples) / f->sample_rate;
+    out.format = fmtName_;
+    int size = av_samples_get_buffer_size(nullptr, out.channels, f->nb_samples, static_cast<AVSampleFormat>(f->format), 1);
+    out.data.assign(f->data[0], f->data[0] + size);
+    out.planes = {0};
+    return out;
+  }
+};
+
+}  // namespace
+
+std::unique_ptr<Reader> openFrames(Job& job, const Input& input, const std::string& options) {
+  JobScope scope(job);
+  return std::make_unique<FrameReader>(job, input, parseOptions(options));
+}
+
+std::unique_ptr<Reader> openSamples(Job& job, const Input& input, const std::string& options) {
+  JobScope scope(job);
+  return std::make_unique<SampleReader>(job, input, parseOptions(options));
+}
+
+}  // namespace ffb

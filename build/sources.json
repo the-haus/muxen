@@ -1,0 +1,9 @@
+{
+  "ffmpeg":   { "git": "https://github.com/FFmpeg/FFmpeg.git", "tag": "n9.1", "commit": "74e4393595cf2b5857f0da925c4e0dd74ea306e5", "license": "LGPL-2.1-or-later" },
+  "opus":     { "git": "https://github.com/xiph/opus.git", "tag": "v1.6.1", "commit": "22244de5a79bd1d6d623c32e72bf1954b56235be", "license": "BSD-3-Clause" },
+  "libwebp":  { "git": "https://chromium.googlesource.com/webm/libwebp", "tag": "v1.6.0", "commit": "4fa21912338357f89e4fd51cf2368325b59e9bd9", "license": "BSD-3-Clause" },
+  "dav1d":    { "git": "https://code.videolan.org/videolan/dav1d.git", "tag": "1.5.5", "commit": "6c7bee685677fd997a431302be4fea8ea4017606", "license": "BSD-2-Clause" },
+  "openh264": { "git": "https://github.com/cisco/openh264.git", "tag": "v2.7.0", "commit": "1bca62311e447fd9c39fc93de2c4b96cd5ce971c", "license": "BSD-2-Clause" },
+  "libvpx":   { "git": "https://chromium.googlesource.com/webm/libvpx", "tag": "v1.17.0", "commit": "6df3ec34557879fff673706f4a1d9fbd0f3a6f0e", "license": "BSD-3-Clause" },
+  "lame":     { "tarball": "https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz", "sha256": "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e", "license": "LGPL-2.0-or-later" }
+}

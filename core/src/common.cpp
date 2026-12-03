@@ -1,0 +1,750 @@
+#include <algorithm>
+#include <cstdarg>
+#include <cstdio>
+#include <mutex>
+#include <sstream>
+
+#include "internal.hpp"
+
+namespace ffb {
+
+// ---------------------------------------------------------------------------
+// Errors
+
+const char* codeName(Code c) {
+  switch (c) {
+    case Code::InvalidArgument: return "INVALID_ARGUMENT";
+    case Code::InvalidInput: return "INVALID_INPUT";
+    case Code::NoStream: return "NO_STREAM";
+    case Code::Unsupported: return "UNSUPPORTED";
+    case Code::Aborted: return "ABORTED";
+    case Code::Limit: return "LIMIT";
+    case Code::Io: return "IO";
+    case Code::Internal: return "INTERNAL";
+  }
+  return "INTERNAL";
+}
+
+std::string averrString(int err) {
+  char buf[AV_ERROR_MAX_STRING_SIZE] = {0};
+  av_strerror(err, buf, sizeof buf);
+  return buf;
+}
+
+void check(Job& job, int ret, Code code, const std::string& what) {
+  if (ret >= 0) return;
+  if (job.cancelled() || ret == AVERROR_EXIT) throw Error(Code::Aborted, "aborted", ret);
+  Code c = code;
+  if (ret == AVERROR(EIO) || ret == AVERROR(ENOENT) || ret == AVERROR(EACCES) || ret == AVERROR(ENOSPC)) c = Code::Io;
+  if (ret == AVERROR_INVALIDDATA && code != Code::InvalidArgument) c = Code::InvalidInput;
+  if (ret == AVERROR_DECODER_NOT_FOUND || ret == AVERROR_ENCODER_NOT_FOUND || ret == AVERROR_DEMUXER_NOT_FOUND ||
+      ret == AVERROR_MUXER_NOT_FOUND || ret == AVERROR_FILTER_NOT_FOUND || ret == AVERROR_PROTOCOL_NOT_FOUND)
+    c = Code::Unsupported;
+  if (ret == AVERROR(ENOMEM)) c = Code::Limit;
+  std::string msg = what + ": " + averrString(ret);
+  std::string tail = job.logTail();
+  if (!tail.empty()) msg += "\n" + tail;
+  throw Error(c, msg, ret);
+}
+
+// ---------------------------------------------------------------------------
+// Jobs and logging
+
+Job::Job() { ensureInit(); }
+Job::~Job() = default;
+
+void Job::throwIfCancelled() const {
+  if (cancelled()) throw Error(Code::Aborted, "aborted");
+}
+
+void Job::log(int level, const std::string& line) {
+  if (level <= AV_LOG_WARNING) {
+    std::lock_guard<std::mutex> lock(logMutex_);
+    tail_.push_back(line);
+    if (tail_.size() > 12) tail_.erase(tail_.begin());
+  }
+  if (onLog && level <= logLevel) onLog(level, line);
+}
+
+std::string Job::logTail() const {
+  std::lock_guard<std::mutex> lock(logMutex_);
+  std::string out;
+  for (const auto& l : tail_) {
+    if (!out.empty()) out += "\n";
+    out += l;
+  }
+  return out;
+}
+
+static thread_local Job* tlsJob = nullptr;
+Job* currentJob() { return tlsJob; }
+JobScope::JobScope(Job& job) : previous(tlsJob) { tlsJob = &job; }
+JobScope::~JobScope() { tlsJob = previous; }
+
+static void logCallback(void* avcl, int level, const char* fmt, va_list vl) {
+  Job* job = tlsJob;
+  if (!job) return;  // FFmpeg's own worker threads: not attributable, dropped
+  if (level > job->logLevel && level > AV_LOG_WARNING) return;
+  thread_local int printPrefix = 1;
+  char line[1024];
+  av_log_format_line2(avcl, level, fmt, vl, line, sizeof line, &printPrefix);
+  std::string s(line);
+  while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
+  if (!s.empty()) job->log(level, s);
+}
+
+void ensureInit() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    av_log_set_level(AV_LOG_VERBOSE);
+    av_log_set_callback(logCallback);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Options
+
+json parseOptions(const std::string& text) {
+  if (text.empty()) return json::object();
+  try {
+    json j = json::parse(text);
+    if (j.is_null()) return json::object();
+    if (!j.is_object()) throw Error(Code::InvalidArgument, "options must be an object");
+    return j;
+  } catch (const json::exception& e) {
+    throw Error(Code::InvalidArgument, std::string("options are not valid JSON: ") + e.what());
+  }
+}
+
+double parseTime(const json& v, const char* key) {
+  if (v.is_number()) {
+    double d = v.get<double>();
+    if (!std::isfinite(d)) throw Error(Code::InvalidArgument, std::string(key) + " must be finite");
+    return d;
+  }
+  if (v.is_string()) {
+    std::string s = v.get<std::string>();
+    if (s.size() > 2 && s.substr(s.size() - 2) == "ms") return std::stod(s.substr(0, s.size() - 2)) / 1000.0;
+    int64_t us = 0;
+    if (av_parse_time(&us, s.c_str(), 1) < 0)
+      throw Error(Code::InvalidArgument, std::string(key) + ": '" + s + "' is not a time (seconds, \"1:02.5\" or \"1500ms\")");
+    return static_cast<double>(us) / 1e6;
+  }
+  throw Error(Code::InvalidArgument, std::string(key) + " must be seconds or a time string");
+}
+
+std::optional<double> optTime(const json& o, const char* key) {
+  auto it = o.find(key);
+  if (it == o.end() || it->is_null()) return std::nullopt;
+  return parseTime(*it, key);
+}
+
+// ---------------------------------------------------------------------------
+// Inputs
+
+int MemorySource::read(uint8_t* buf, int size) {
+  if (pos_ >= size_) return 0;
+  size_t n = std::min(static_cast<size_t>(size), size_ - pos_);
+  std::memcpy(buf, data_ + pos_, n);
+  pos_ += n;
+  return static_cast<int>(n);
+}
+int64_t MemorySource::seek(int64_t offset, int whence) {
+  int64_t base = whence == SEEK_SET ? 0 : whence == SEEK_CUR ? static_cast<int64_t>(pos_) : static_cast<int64_t>(size_);
+  int64_t to = base + offset;
+  if (to < 0) return -1;
+  pos_ = static_cast<size_t>(to);
+  return to;
+}
+
+struct InputFile::Opaque {
+  Job* job;
+  ByteSource* src;
+};
+
+static int interruptCb(void* opaque) { return static_cast<Job*>(opaque)->cancelled() ? 1 : 0; }
+
+static int readPacket(void* o, uint8_t* buf, int size) {
+  auto* op = static_cast<InputFile::Opaque*>(o);
+  if (op->job->cancelled()) return AVERROR_EXIT;
+  int n = op->src->read(buf, size);
+  if (n == 0) return AVERROR_EOF;
+  if (n < 0) return op->job->cancelled() ? AVERROR_EXIT : AVERROR(EIO);
+  return n;
+}
+
+static int64_t seekPacket(void* o, int64_t offset, int whence) {
+  auto* op = static_cast<InputFile::Opaque*>(o);
+  if (whence & AVSEEK_SIZE) return op->src->size();
+  int64_t r = op->src->seek(offset, whence & ~AVSEEK_FORCE);
+  return r < 0 ? AVERROR(EIO) : r;
+}
+
+static constexpr int kIoBuffer = 256 * 1024;
+
+InputFile::InputFile(Job& j, const Input& input, bool findStreamInfo) : job(j) {
+  fmt = avformat_alloc_context();
+  if (!fmt) throw Error(Code::Internal, "out of memory");
+  fmt->interrupt_callback = {interruptCb, &job};
+
+  const AVInputFormat* forced = nullptr;
+  if (!input.format.empty()) {
+    forced = av_find_input_format(input.format.c_str());
+    if (!forced) {
+      avformat_free_context(fmt);
+      fmt = nullptr;
+      throw Error(Code::Unsupported, "this build can't read the format '" + input.format + "'");
+    }
+  }
+
+  AVDictionary* opts = nullptr;
+  std::string url = input.url;
+  if (input.source) {
+    source_ = input.source;
+    opaque_ = std::make_unique<Opaque>(Opaque{&job, source_.get()});
+    auto* buf = static_cast<uint8_t*>(av_malloc(kIoBuffer));
+    bool seekable = source_->seekable();
+    avio_ = avio_alloc_context(buf, kIoBuffer, 0, opaque_.get(), readPacket, nullptr, seekable ? seekPacket : nullptr);
+    if (!avio_) {
+      av_free(buf);
+      avformat_free_context(fmt);
+      fmt = nullptr;
+      throw Error(Code::Internal, "out of memory");
+    }
+    avio_->seekable = seekable ? AVIO_SEEKABLE_NORMAL : 0;
+    fmt->pb = avio_;
+    fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
+    url = "";
+  } else {
+    if (url.empty()) {
+      avformat_free_context(fmt);
+      fmt = nullptr;
+      throw Error(Code::InvalidArgument, "an input needs a path, URL or bytes");
+    }
+    // What a user-supplied URL may reach. No 'concat' or 'subfile' tricks.
+    av_dict_set(&opts, "protocol_whitelist", "file,http,https,tcp,tls,crypto,data,hls,pipe", 0);
+  }
+
+  JobScope scope(job);
+  int ret = avformat_open_input(&fmt, url.c_str(), forced, &opts);
+  av_dict_free(&opts);
+  if (ret < 0) {
+    // avformat_open_input freed fmt on failure.
+    fmt = nullptr;
+    if (avio_) {
+      av_freep(&avio_->buffer);
+      avio_context_free(&avio_);
+    }
+    if (ret == AVERROR_INVALIDDATA || ret == AVERROR_EOF)
+      throw Error(Code::InvalidInput, "not a media file FFmpeg can read (" + averrString(ret) + ")", ret);
+    check(job, ret, Code::InvalidInput, "can't open the input");
+  }
+  if (findStreamInfo) {
+    ret = avformat_find_stream_info(fmt, nullptr);
+    if (ret < 0) check(job, ret, Code::InvalidInput, "can't read the streams");
+  }
+}
+
+InputFile::~InputFile() {
+  if (fmt) avformat_close_input(&fmt);
+  if (avio_) {
+    av_freep(&avio_->buffer);
+    avio_context_free(&avio_);
+  }
+}
+
+int InputFile::bestStream(AVMediaType type, int wanted) const {
+  if (wanted >= 0) {
+    if (wanted < static_cast<int>(fmt->nb_streams) && fmt->streams[wanted]->codecpar->codec_type == type) return wanted;
+    return -1;
+  }
+  int idx = av_find_best_stream(fmt, type, -1, -1, nullptr, 0);
+  if (idx < 0) return -1;
+  // A cover picture is not the video.
+  if (type == AVMEDIA_TYPE_VIDEO && (fmt->streams[idx]->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
+    for (unsigned i = 0; i < fmt->nb_streams; i++) {
+      auto* st = fmt->streams[i];
+      if (st->codecpar->codec_type == type && !(st->disposition & AV_DISPOSITION_ATTACHED_PIC)) return static_cast<int>(i);
+    }
+  }
+  return idx;
+}
+
+double InputFile::duration() const {
+  if (fmt->duration != AV_NOPTS_VALUE && fmt->duration > 0) return static_cast<double>(fmt->duration) / AV_TIME_BASE;
+  double best = 0;
+  for (unsigned i = 0; i < fmt->nb_streams; i++) {
+    auto* st = fmt->streams[i];
+    if (st->duration != AV_NOPTS_VALUE) best = std::max(best, toSeconds(st->duration, st->time_base));
+  }
+  return best;
+}
+
+int InputFile::rotation(const AVStream* st) {
+  const AVPacketSideData* sd =
+      av_packet_side_data_get(st->codecpar->coded_side_data, st->codecpar->nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX);
+  if (!sd || sd->size < 9 * 4) return 0;
+  double theta = -av_display_rotation_get(reinterpret_cast<const int32_t*>(sd->data));
+  if (std::isnan(theta)) return 0;
+  theta -= 360 * std::floor(theta / 360 + 0.9 / 360);
+  int r = static_cast<int>(std::lround(theta / 90.0)) * 90 % 360;
+  return r < 0 ? r + 360 : r;
+}
+
+// ---------------------------------------------------------------------------
+// Outputs
+
+struct OutputFile::Opaque {
+  Job* job;
+  ByteSink* sink = nullptr;
+  std::shared_ptr<ByteSink> keep;
+  std::vector<uint8_t> mem;
+  size_t pos = 0;
+  int64_t written = 0;
+};
+
+static int writeMemory(void* o, const uint8_t* buf, int size) {
+  auto* op = static_cast<OutputFile::Opaque*>(o);
+  if (op->job->cancelled()) return AVERROR_EXIT;
+  if (op->pos + size > op->mem.size()) {
+    if (op->mem.capacity() < op->pos + size) op->mem.reserve(std::max(op->mem.capacity() * 2, op->pos + size));
+    op->mem.resize(op->pos + size);
+  }
+  std::memcpy(op->mem.data() + op->pos, buf, size);
+  op->pos += size;
+  op->written += size;
+  return size;
+}
+
+static int64_t seekMemory(void* o, int64_t offset, int whence) {
+  auto* op = static_cast<OutputFile::Opaque*>(o);
+  if (whence & AVSEEK_SIZE) return static_cast<int64_t>(op->mem.size());
+  whence &= ~AVSEEK_FORCE;
+  int64_t base = whence == SEEK_SET ? 0 : whence == SEEK_CUR ? static_cast<int64_t>(op->pos) : static_cast<int64_t>(op->mem.size());
+  int64_t to = base + offset;
+  if (to < 0) return AVERROR(EINVAL);
+  op->pos = static_cast<size_t>(to);
+  return to;
+}
+
+static int writeSink(void* o, const uint8_t* buf, int size) {
+  auto* op = static_cast<OutputFile::Opaque*>(o);
+  if (op->job->cancelled()) return AVERROR_EXIT;
+  int r = op->sink->write(buf, size);
+  if (r < 0) return op->job->cancelled() ? AVERROR_EXIT : AVERROR(EIO);
+  op->written += size;
+  return size;
+}
+
+static int64_t seekSink(void* o, int64_t offset, int whence) {
+  auto* op = static_cast<OutputFile::Opaque*>(o);
+  if (whence & AVSEEK_SIZE) return -1;
+  int64_t r = op->sink->seek(offset, whence & ~AVSEEK_FORCE);
+  return r < 0 ? AVERROR(EIO) : r;
+}
+
+OutputFile::OutputFile(Job& j, const Output& output, const std::string& defaultFormat) : job(j) {
+  std::string name = output.format;
+  const char* url = output.url.empty() ? nullptr : output.url.c_str();
+  if (name.empty() && !url) name = defaultFormat;
+  // Friendly aliases the TS API documents.
+  if (name == "m4a") name = "ipod";
+  if (name == "mkv") name = "matroska";
+  if (name == "jpg" || name == "jpeg") name = "image2";
+  if (name == "aac") name = "adts";
+  if (name == "ts") name = "mpegts";
+
+  JobScope scope(job);
+  int ret = avformat_alloc_output_context2(&fmt, nullptr, name.empty() ? nullptr : name.c_str(), url);
+  if (ret < 0 || !fmt) {
+    std::string what = name.empty() ? std::string("the extension of ") + (url ? url : "") : "'" + name + "'";
+    throw Error(Code::Unsupported, "this build can't write " + what, ret);
+  }
+  fmt->interrupt_callback = {interruptCb, &job};
+  opaque_ = std::make_unique<Opaque>();
+  opaque_->job = &job;
+
+  if (fmt->oformat->flags & AVFMT_NOFILE) return;
+
+  if (output.sink) {
+    opaque_->keep = output.sink;
+    opaque_->sink = output.sink.get();
+    seekable_ = output.sink->seekable();
+    auto* buf = static_cast<uint8_t*>(av_malloc(kIoBuffer));
+    avio_ = avio_alloc_context(buf, kIoBuffer, 1, opaque_.get(), nullptr, writeSink, seekable_ ? seekSink : nullptr);
+    avio_->seekable = seekable_ ? AVIO_SEEKABLE_NORMAL : 0;
+    fmt->pb = avio_;
+  } else if (url) {
+    AVDictionary* opts = nullptr;
+    ret = avio_open2(&fmt->pb, url, AVIO_FLAG_WRITE, &fmt->interrupt_callback, &opts);
+    av_dict_free(&opts);
+    if (ret < 0) {
+      avformat_free_context(fmt);
+      fmt = nullptr;
+      check(job, ret, Code::Io, std::string("can't write ") + url);
+    }
+    fileUrl_ = true;
+    seekable_ = (fmt->pb->seekable & AVIO_SEEKABLE_NORMAL) != 0;
+  } else {
+    memory_ = true;
+    seekable_ = true;
+    opaque_->mem.reserve(1 << 20);
+    auto* buf = static_cast<uint8_t*>(av_malloc(kIoBuffer));
+    avio_ = avio_alloc_context(buf, kIoBuffer, 1, opaque_.get(), nullptr, writeMemory, seekMemory);
+    avio_->seekable = AVIO_SEEKABLE_NORMAL;
+    fmt->pb = avio_;
+  }
+}
+
+OutputFile::~OutputFile() {
+  if (fmt) {
+    if (fileUrl_ && fmt->pb) avio_closep(&fmt->pb);
+    avformat_free_context(fmt);
+  }
+  if (avio_) {
+    av_freep(&avio_->buffer);
+    avio_context_free(&avio_);
+  }
+}
+
+std::string OutputFile::formatName() const { return fmt->oformat->name; }
+
+static bool isMov(const AVOutputFormat* f) {
+  std::string n = f->name;
+  return n == "mp4" || n == "mov" || n == "ipod" || n == "3gp" || n == "ismv" || n == "psp" || n == "3g2" || n == "f4v";
+}
+
+void OutputFile::writeHeader(AVDictionary** opts) {
+  if (isMov(fmt->oformat) && !av_dict_get(*opts, "movflags", nullptr, 0)) {
+    if (!seekable_)
+      av_dict_set(opts, "movflags", "frag_keyframe+empty_moov+default_base_moof", 0);
+    else if (fileUrl_)
+      av_dict_set(opts, "movflags", "+faststart", 0);
+    // In memory: written moov-last, then moved to the front in writeTrailer.
+  }
+  JobScope scope(job);
+  int ret = avformat_write_header(fmt, opts);
+  check(job, ret, Code::InvalidArgument, "can't start the output");
+}
+
+void OutputFile::writeTrailer() {
+  JobScope scope(job);
+  int ret = av_write_trailer(fmt);
+  check(job, ret, Code::Io, "can't finish the output");
+  if (fmt->pb) avio_flush(fmt->pb);
+  if (memory_ && isMov(fmt->oformat)) relocateMoov(opaque_->mem);
+}
+
+int64_t OutputFile::bytesWritten() const {
+  if (fileUrl_ && fmt && fmt->pb) return std::max(avio_size(fmt->pb), avio_tell(fmt->pb));
+  return opaque_->written;
+}
+
+std::vector<uint8_t> OutputFile::take() { return std::move(opaque_->mem); }
+
+// ---------------------------------------------------------------------------
+// moov relocation (in-memory "faststart")
+
+namespace {
+uint32_t rd32(const uint8_t* p) { return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3]; }
+uint64_t rd64(const uint8_t* p) { return (uint64_t(rd32(p)) << 32) | rd32(p + 4); }
+void wr32(uint8_t* p, uint32_t v) { p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v; }
+void wr64(uint8_t* p, uint64_t v) { wr32(p, uint32_t(v >> 32)); wr32(p + 4, uint32_t(v)); }
+
+struct Box { size_t start, header, size; char type[5]; };
+
+bool readBox(const uint8_t* d, size_t len, size_t at, Box& b) {
+  if (at + 8 > len) return false;
+  uint64_t size = rd32(d + at);
+  size_t header = 8;
+  std::memcpy(b.type, d + at + 4, 4);
+  b.type[4] = 0;
+  if (size == 1) {
+    if (at + 16 > len) return false;
+    size = rd64(d + at + 8);
+    header = 16;
+  } else if (size == 0) {
+    size = len - at;
+  }
+  if (size < header || at + size > len) return false;
+  b.start = at;
+  b.header = header;
+  b.size = static_cast<size_t>(size);
+  return true;
+}
+
+// Adds `delta` to every chunk offset under [at, end). False if an stco would overflow.
+bool shiftOffsets(uint8_t* d, size_t at, size_t end, uint64_t delta) {
+  static const char* containers[] = {"moov", "trak", "mdia", "minf", "stbl", "edts", "udta", "mvex", nullptr};
+  while (at < end) {
+    Box b;
+    if (!readBox(d, end, at, b)) return true;
+    std::string t = b.type;
+    bool container = false;
+    for (int i = 0; containers[i]; i++) container |= t == containers[i];
+    size_t body = b.start + b.header;
+    if (container) {
+      if (!shiftOffsets(d, body, b.start + b.size, delta)) return false;
+    } else if (t == "stco" && b.size >= b.header + 8) {
+      uint32_t n = rd32(d + body + 4);
+      if (body + 8 + size_t(n) * 4 > b.start + b.size) return true;
+      for (uint32_t i = 0; i < n; i++) {
+        uint8_t* p = d + body + 8 + i * 4;
+        uint64_t v = uint64_t(rd32(p)) + delta;
+        if (v > 0xFFFFFFFFull) return false;
+        wr32(p, uint32_t(v));
+      }
+    } else if (t == "co64" && b.size >= b.header + 8) {
+      uint32_t n = rd32(d + body + 4);
+      if (body + 8 + size_t(n) * 8 > b.start + b.size) return true;
+      for (uint32_t i = 0; i < n; i++) {
+        uint8_t* p = d + body + 8 + i * 8;
+        wr64(p, rd64(p) + delta);
+      }
+    }
+    at = b.start + b.size;
+  }
+  return true;
+}
+}  // namespace
+
+bool relocateMoov(std::vector<uint8_t>& mp4) {
+  const uint8_t* d = mp4.data();
+  size_t len = mp4.size();
+  size_t at = 0, firstMdat = SIZE_MAX;
+  Box moov{};
+  bool haveMoov = false;
+  while (at < len) {
+    Box b;
+    if (!readBox(d, len, at, b)) break;
+    if (!std::strcmp(b.type, "mdat") && firstMdat == SIZE_MAX) firstMdat = b.start;
+    if (!std::strcmp(b.type, "moov")) {
+      moov = b;
+      haveMoov = true;
+    }
+    if (!std::strcmp(b.type, "moof")) return false;  // fragmented: leave as is
+    at = b.start + b.size;
+  }
+  if (!haveMoov || firstMdat == SIZE_MAX || moov.start < firstMdat) return false;
+
+  std::vector<uint8_t> box(mp4.begin() + moov.start, mp4.begin() + moov.start + moov.size);
+  if (!shiftOffsets(box.data(), 0, box.size(), moov.size)) return false;
+  std::vector<uint8_t> out;
+  out.reserve(len);
+  out.insert(out.end(), mp4.begin(), mp4.begin() + firstMdat);
+  out.insert(out.end(), box.begin(), box.end());
+  out.insert(out.end(), mp4.begin() + firstMdat, mp4.begin() + moov.start);
+  out.insert(out.end(), mp4.begin() + moov.start + moov.size, mp4.end());
+  mp4.swap(out);
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Decoders, encoders
+
+CodecPtr openDecoder(Job& job, AVStream* st, bool allowHardware) {
+  (void)allowHardware;
+  const AVCodec* dec = avcodec_find_decoder(st->codecpar->codec_id);
+  if (st->codecpar->codec_id == AV_CODEC_ID_AV1) {
+    if (auto* d = avcodec_find_decoder_by_name("libdav1d")) dec = d;
+  }
+  if (!dec) {
+    throw Error(Code::Unsupported,
+                std::string("this build has no decoder for ") + avcodec_get_name(st->codecpar->codec_id));
+  }
+  CodecPtr ctx(avcodec_alloc_context3(dec));
+  if (!ctx) throw Error(Code::Internal, "out of memory");
+  check(job, avcodec_parameters_to_context(ctx.get(), st->codecpar), Code::Internal, "decoder parameters");
+  ctx->pkt_timebase = st->time_base;
+  ctx->thread_count = job.threads;
+  ctx->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
+  if (st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) ctx->framerate = av_guess_frame_rate(nullptr, st, nullptr);
+  AVDictionary* opts = nullptr;
+  JobScope scope(job);
+  int ret = avcodec_open2(ctx.get(), dec, &opts);
+  av_dict_free(&opts);
+  check(job, ret, Code::Unsupported, std::string("can't open the ") + dec->name + " decoder");
+  return ctx;
+}
+
+ProgressMeter::ProgressMeter(Job& job, double duration) : job_(job), duration_(duration), start_(av_gettime_relative()) {}
+
+void ProgressMeter::update(double time, int64_t frames, int64_t bytes, bool force) {
+  if (!job_.onProgress) return;
+  int64_t now = av_gettime_relative();
+  if (!force && now - last_ < static_cast<int64_t>(job_.progressInterval * 1e6)) return;
+  last_ = now;
+  double wall = (now - start_) / 1e6;
+  Progress p;
+  p.time = std::max(0.0, time);
+  p.duration = duration_;
+  p.ratio = duration_ > 0 ? std::clamp(p.time / duration_, 0.0, 1.0) : -1;
+  if (force && duration_ > 0) p.ratio = 1;
+  p.frames = frames;
+  p.fps = wall > 0 ? frames / wall : 0;
+  p.speed = wall > 0 ? p.time / wall : 0;
+  p.bytes = bytes;
+  job_.onProgress(p);
+}
+
+const AVCodec* findEncoder(const std::string& codecIn, const std::string& hardware, AVMediaType type) {
+  std::string codec = codecIn;
+  for (auto& c : codec) c = static_cast<char>(std::tolower(c));
+  if (codec == "h265") codec = "hevc";
+  if (codec == "avc") codec = "h264";
+  if (codec == "jpeg" || codec == "jpg") codec = "mjpeg";
+  if (codec == "mp3") codec = "libmp3lame";
+
+  struct Choice { const char* name; bool hw; };
+  std::vector<Choice> list;
+  if (codec == "h264") list = {{"h264_videotoolbox", true}, {"h264_mediacodec", true}, {"libx264", false}, {"libopenh264", false}};
+  else if (codec == "hevc") list = {{"hevc_videotoolbox", true}, {"hevc_mediacodec", true}, {"libx265", false}};
+  else if (codec == "vp9") list = {{"vp9_mediacodec", true}, {"libvpx-vp9", false}};
+  else if (codec == "vp8") list = {{"vp8_mediacodec", true}, {"libvpx", false}};
+  else if (codec == "av1") list = {{"av1_mediacodec", true}, {"libsvtav1", false}, {"libaom-av1", false}};
+  else if (codec == "prores") list = {{"prores_videotoolbox", true}, {"prores_ks", false}, {"prores", false}};
+  else if (codec == "opus") list = {{"libopus", false}, {"opus", false}};
+  else if (codec == "vorbis") list = {{"libvorbis", false}, {"vorbis", false}};
+  else if (codec == "webp") list = {{"libwebp", false}};
+  else if (codec == "aac") list = {{"aac", false}, {"aac_at", false}};
+  else if (codec == "pcm") list = {{"pcm_s16le", false}};
+
+  if (list.empty()) {
+    // An FFmpeg encoder name, or a codec name with one encoder.
+    const AVCodec* c = avcodec_find_encoder_by_name(codec.c_str());
+    if (!c) {
+      const AVCodecDescriptor* d = avcodec_descriptor_get_by_name(codec.c_str());
+      if (d) c = avcodec_find_encoder(d->id);
+    }
+    if (c && c->type != type) c = nullptr;
+    return c;
+  }
+  for (int pass = 0; pass < 2; pass++) {
+    for (const auto& ch : list) {
+      bool wantHw = pass == 0;
+      if (hardware == "never" && ch.hw) continue;
+      if (hardware == "require" && !ch.hw) continue;
+      if (hardware == "prefer" && ch.hw != wantHw) continue;
+      if (hardware != "prefer" && pass == 1) continue;
+      if (const AVCodec* c = avcodec_find_encoder_by_name(ch.name)) return c;
+    }
+  }
+  return nullptr;
+}
+
+// ---------------------------------------------------------------------------
+// Graphs
+
+std::string fmtDouble(double v) {
+  std::ostringstream s;
+  s.precision(10);
+  s << v;
+  return s.str();
+}
+
+Graph buildGraph(Job& job, const std::string& srcName, const std::string& srcArgs, const std::string& sinkName,
+                 const std::string& chain) {
+  Graph g;
+  g.graph.reset(avfilter_graph_alloc());
+  if (!g.graph) throw Error(Code::Internal, "out of memory");
+  g.graph->nb_threads = job.threads;
+  JobScope scope(job);
+  int ret = avfilter_graph_create_filter(&g.src, avfilter_get_by_name(srcName.c_str()), "in", srcArgs.c_str(), nullptr, g.graph.get());
+  check(job, ret, Code::Internal, "filter source (" + srcArgs + ")");
+  g.sink = avfilter_graph_alloc_filter(g.graph.get(), avfilter_get_by_name(sinkName.c_str()), "out");
+  if (!g.sink) throw Error(Code::Internal, "out of memory");
+  check(job, avfilter_init_dict(g.sink, nullptr), Code::Internal, "filter sink");
+
+  AVFilterInOut* outputs = avfilter_inout_alloc();
+  AVFilterInOut* inputs = avfilter_inout_alloc();
+  outputs->name = av_strdup("in");
+  outputs->filter_ctx = g.src;
+  outputs->pad_idx = 0;
+  outputs->next = nullptr;
+  inputs->name = av_strdup("out");
+  inputs->filter_ctx = g.sink;
+  inputs->pad_idx = 0;
+  inputs->next = nullptr;
+  std::string desc = chain.empty() ? (srcName == "buffer" ? "null" : "anull") : chain;
+  ret = avfilter_graph_parse_ptr(g.graph.get(), desc.c_str(), &inputs, &outputs, nullptr);
+  avfilter_inout_free(&inputs);
+  avfilter_inout_free(&outputs);
+  if (ret < 0) check(job, ret, Code::InvalidArgument, "filter '" + desc + "'");
+  ret = avfilter_graph_config(g.graph.get(), nullptr);
+  if (ret < 0) check(job, ret, Code::InvalidArgument, "filter '" + desc + "'");
+  return g;
+}
+
+std::string videoSourceArgs(const AVCodecContext* dec, AVRational tb) {
+  AVRational sar = dec->sample_aspect_ratio.num > 0 ? dec->sample_aspect_ratio : AVRational{1, 1};
+  std::string args = "video_size=" + std::to_string(dec->width) + "x" + std::to_string(dec->height) +
+                     ":pix_fmt=" + std::to_string(dec->pix_fmt) + ":time_base=" + std::to_string(tb.num) + "/" +
+                     std::to_string(tb.den) + ":pixel_aspect=" + std::to_string(sar.num) + "/" + std::to_string(sar.den);
+  if (dec->colorspace != AVCOL_SPC_UNSPECIFIED) args += ":colorspace=" + std::to_string(dec->colorspace);
+  if (dec->color_range != AVCOL_RANGE_UNSPECIFIED) args += ":range=" + std::to_string(dec->color_range);
+  return args;
+}
+
+std::string audioSourceArgs(AVCodecContext* dec, AVRational tb) {
+  if (dec->ch_layout.order == AV_CHANNEL_ORDER_UNSPEC) {
+    int n = dec->ch_layout.nb_channels;
+    av_channel_layout_uninit(&dec->ch_layout);
+    av_channel_layout_default(&dec->ch_layout, n);
+  }
+  char layout[128] = {0};
+  av_channel_layout_describe(&dec->ch_layout, layout, sizeof layout);
+  return "time_base=" + std::to_string(tb.num) + "/" + std::to_string(tb.den) + ":sample_rate=" + std::to_string(dec->sample_rate) +
+         ":sample_fmt=" + av_get_sample_fmt_name(dec->sample_fmt) + ":channel_layout=" + layout;
+}
+
+std::string rotationFilter(int rot) {
+  if (rot == 90) return "transpose=clock";
+  if (rot == 180) return "hflip,vflip";
+  if (rot == 270) return "transpose=cclock";
+  return "null";
+}
+
+std::string fitFilter(int w, int h, const std::string& fit) {
+  std::string W = std::to_string(w), H = std::to_string(h);
+  if (fit == "cover") return "scale=" + W + ":" + H + ":force_original_aspect_ratio=increase:flags=bicubic,crop=" + W + ":" + H;
+  if (fit == "fill") return "scale=" + W + ":" + H + ":flags=bicubic";
+  if (fit == "contain")
+    return "scale=" + W + ":" + H + ":force_original_aspect_ratio=decrease:flags=bicubic,pad=" + W + ":" + H + ":(ow-iw)/2:(oh-ih)/2:color=black";
+  return "scale=" + W + ":" + H + ":flags=bicubic";
+}
+
+std::string joinFilters(const std::vector<std::string>& parts) {
+  std::string out;
+  for (const auto& p : parts) {
+    if (p.empty()) continue;
+    if (!out.empty()) out += ",";
+    out += p;
+  }
+  return out;
+}
+
+void discardOthers(AVFormatContext* fmt, std::initializer_list<int> keep) {
+  for (unsigned i = 0; i < fmt->nb_streams; i++) {
+    bool k = false;
+    for (int x : keep) k |= x == static_cast<int>(i);
+    fmt->streams[i]->discard = k ? AVDISCARD_DEFAULT : AVDISCARD_ALL;
+  }
+}
+
+std::string pixFmtName(int f) {
+  const char* n = av_get_pix_fmt_name(static_cast<AVPixelFormat>(f));
+  return n ? n : "";
+}
+std::string sampleFmtName(int f) {
+  const char* n = av_get_sample_fmt_name(static_cast<AVSampleFormat>(f));
+  return n ? n : "";
+}
+std::string channelLayoutName(const AVChannelLayout& l) {
+  char buf[128] = {0};
+  if (av_channel_layout_describe(&l, buf, sizeof buf) < 0) return "";
+  return buf;
+}
+
+std::string ffmpegVersion() { return av_version_info(); }
+
+}  // namespace ffb

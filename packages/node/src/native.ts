@@ -1,0 +1,60 @@
+/**
+ * Loads the compiled addon: the prebuilt package for this platform
+ * (@ffmpeg-bindings/node-<platform>-<arch>), or a local build.
+ */
+import { createRequire } from "node:module";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export interface NativeAddon {
+  run(task: string, inputs: unknown[], output: unknown, options: string, job: object): [Promise<{ json: string; data?: Uint8Array }>, () => void];
+  open(kind: string, input: unknown, options: string, job: object): Promise<{
+    info: string;
+    next(): Promise<null | Record<string, unknown>>;
+    close(): Promise<void>;
+  }>;
+  capabilities(): string;
+  version(): string;
+}
+
+function platformId(): string {
+  const { platform, arch } = process;
+  if (platform === "linux") {
+    const report = (process.report?.getReport?.() ?? {}) as { header?: { glibcVersionRuntime?: string } };
+    const musl = !report.header?.glibcVersionRuntime;
+    return `linux-${arch}${musl ? "-musl" : ""}`;
+  }
+  return `${platform === "win32" ? "win32" : platform}-${arch}`;
+}
+
+let cached: NativeAddon | undefined;
+
+export function loadAddon(): NativeAddon {
+  if (cached) return cached;
+  const require = createRequire(import.meta.url);
+  const here = typeof __dirname !== "undefined" ? __dirname : dirname(fileURLToPath(import.meta.url));
+  const id = platformId();
+  const errors: string[] = [];
+  const override = process.env.FFMPEG_BINDINGS_ADDON;
+  const candidates = [
+    ...(override ? [override] : []),
+    `@ffmpeg-bindings/node-${id}`,
+    join(here, "..", "build", "Release", "ffb_node.node"),
+    join(here, "..", "..", "build", "Release", "ffb_node.node"),
+  ];
+  for (const c of candidates) {
+    try {
+      if (c.endsWith(".node") && !existsSync(c)) continue;
+      cached = require(c) as NativeAddon;
+      return cached;
+    } catch (e) {
+      errors.push(`${c}: ${(e as Error).message.split("\n")[0]}`);
+    }
+  }
+  throw new Error(
+    `@ffmpeg-bindings/node has no binary for ${id}. Install the optional dependency @ffmpeg-bindings/node-${id} ` +
+      `(check that optional dependencies aren't disabled), or build from source with \`pnpm build:native\`.\n` +
+      errors.join("\n"),
+  );
+}

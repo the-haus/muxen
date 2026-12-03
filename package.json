@@ -1,0 +1,22 @@
+{
+  "name": "ffmpeg-bindings-monorepo",
+  "private": true,
+  "packageManager": "pnpm@11.24.0",
+  "description": "FFmpeg for Node.js, the browser (WebAssembly) and React Native, from one TypeScript API.",
+  "license": "LGPL-2.1-or-later",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build:ffmpeg": "node build/build.mjs",
+    "build": "pnpm -r --filter=./packages/* run build",
+    "typecheck": "pnpm -r run typecheck",
+    "test": "pnpm -r run test",
+    "fixtures": "bash fixtures/generate.sh"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsup": "^9.0.0",
+    "typescript": "6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,641 @@
+/**
+ * The ffmpeg-bindings API: every option and result, on every platform.
+ *
+ * This file is the contract. The Node.js, WebAssembly and React Native
+ * engines take exactly these options and return exactly these results; the
+ * C++ core reads the same shapes as JSON. If a field is documented here, it
+ * works everywhere (unless its doc names a platform).
+ *
+ * @module
+ */
+
+// ---------------------------------------------------------------------------
+// Time
+
+/**
+ * A point or length in time: seconds as a number (`12.5`), or a string —
+ * `"1:02.5"` (m:ss), `"01:02:03.250"` (h:mm:ss), `"62.5"` or `"1500ms"`.
+ */
+export type Time = number | string;
+
+// ---------------------------------------------------------------------------
+// Inputs and outputs
+
+/**
+ * A random-access byte source: the engine reads `length` bytes at `offset`,
+ * in any order. The fastest way to hand the engine something that isn't a
+ * path: a `Blob` slice, a file handle, HTTP range requests, a database row…
+ */
+export interface RandomAccessSource {
+  /** Total size in bytes. */
+  size: number;
+  /** Bytes from `offset`; fewer than `length` only at the end. */
+  read(offset: number, length: number): Promise<Uint8Array> | Uint8Array;
+}
+
+/**
+ * Something the engine can read media from.
+ *
+ * - `string`: a path (Node.js, React Native `file://`), or an `http(s)://` URL.
+ * - `URL`: a `file:` or `http(s):` URL.
+ * - `Uint8Array`, `ArrayBuffer`, any typed array or `DataView`: bytes in memory.
+ * - `Blob` / `File`: read in slices as needed, never copied whole.
+ * - `ReadableStream<Uint8Array>`, Node.js `Readable`, `AsyncIterable<Uint8Array>`:
+ *   read once, front to back. Formats that need to seek (an MP4 with its index
+ *   at the end) are buffered as needed.
+ * - {@link RandomAccessSource}: random access through your own reader.
+ * - `{ path }`, `{ url }`, `{ data }`, `{ stream }`, `{ blob }`: the same, spelled
+ *   out, optionally with `format` to name the container when it can't be
+ *   detected (raw streams, unusual extensions).
+ */
+export type InputSource =
+  | string
+  | URL
+  | ArrayBuffer
+  | ArrayBufferView
+  | Blob
+  | ReadableStream<Uint8Array>
+  | AsyncIterable<Uint8Array>
+  | RandomAccessSource
+  | InputDescriptor;
+
+export type InputDescriptor =
+  | { path: string; format?: string }
+  | { url: string | URL; format?: string }
+  | { data: ArrayBuffer | ArrayBufferView; format?: string }
+  | { blob: Blob; format?: string }
+  | { stream: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>; format?: string; size?: number }
+  | { source: RandomAccessSource; format?: string };
+
+/**
+ * A writable byte sink. `write` may return a promise: the engine waits for it
+ * (backpressure). With `seek`, MP4/MOV are written normally; without it they
+ * are written as fragmented MP4, which every player and MSE accept.
+ */
+export interface ByteSink {
+  write(chunk: Uint8Array): void | Promise<void>;
+  seek?(position: number): void | Promise<void>;
+  close?(): void | Promise<void>;
+}
+
+/**
+ * Where output goes. Omitted: the result carries the bytes in `data`.
+ *
+ * - `string`: a path to write (Node.js, React Native).
+ * - `WritableStream<Uint8Array>`, Node.js `Writable`, {@link ByteSink}: streamed.
+ * - `FileSystemFileHandle` (web): written through OPFS or the File System
+ *   Access API, seekable, never held in memory whole.
+ */
+export type OutputTarget = string | URL | WritableStream<Uint8Array> | ByteSink | FileSystemFileHandleLike;
+
+/** The part of `FileSystemFileHandle` the web engine uses. */
+export interface FileSystemFileHandleLike {
+  kind: "file";
+  name: string;
+  createWritable(options?: { keepExistingData?: boolean }): Promise<unknown>;
+}
+
+// ---------------------------------------------------------------------------
+// Jobs
+
+/** Reported while a job runs, at most every `progressInterval` ms. */
+export interface Progress {
+  /** Seconds of output done. */
+  time: number;
+  /** Seconds of output expected; 0 when unknown (a live stream). */
+  duration: number;
+  /** `time / duration` in [0, 1]; -1 when the duration is unknown. */
+  ratio: number;
+  /** Video frames encoded so far. */
+  frames: number;
+  /** Frames encoded per second. */
+  fps: number;
+  /** Seconds of output per second of work (`4` = four times real time). */
+  speed: number;
+  /** Bytes written so far. */
+  bytes: number;
+}
+
+export type LogLevel = "quiet" | "error" | "warning" | "info" | "verbose" | "debug";
+
+/** One line of FFmpeg's log. */
+export interface LogLine {
+  level: LogLevel;
+  message: string;
+}
+
+/** Options every task takes. */
+export interface JobOptions {
+  /** Abort the job: it rejects with an `AbortError` and frees everything at once. */
+  signal?: AbortSignal;
+  /** Called with progress, at most every `progressInterval` ms. */
+  onProgress?: (progress: Progress) => void;
+  /** Milliseconds between progress calls. Default 100. */
+  progressInterval?: number;
+  /** Called with FFmpeg's log lines at `logLevel` or worse. */
+  onLog?: (line: LogLine) => void;
+  /** Default `"warning"`. */
+  logLevel?: LogLevel;
+  /**
+   * Threads FFmpeg may use for this job. Default: one per core (Node.js,
+   * React Native), and on the web the worker pool's size.
+   */
+  threads?: number;
+}
+
+// ---------------------------------------------------------------------------
+// probe
+
+export interface ProbeOptions extends JobOptions {}
+
+export interface ProbeResult {
+  format: ContainerInfo;
+  /** Seconds; null when the container doesn't say (some live streams). */
+  duration: number | null;
+  /** The stream a player would show (not a cover picture), or null. */
+  video: VideoStreamInfo | null;
+  /** The stream a player would play, or null. */
+  audio: AudioStreamInfo | null;
+  /** Every stream, in container order. */
+  streams: StreamInfo[];
+  chapters: ChapterInfo[];
+}
+
+export interface ContainerInfo {
+  /** FFmpeg's demuxer name: `"mov,mp4,m4a,3gp,3g2,mj2"`, `"matroska,webm"`, `"mp3"`… */
+  name: string;
+  longName: string | null;
+  mimeType: string | null;
+  duration: number | null;
+  startTime: number | null;
+  /** Bits per second, all streams together. */
+  bitRate: number | null;
+  /** Bytes, when known. */
+  size: number | null;
+  /** Container tags with lower-case keys: `title`, `artist`, `creation_time`, `location`… */
+  tags: Record<string, string>;
+}
+
+interface StreamCommon {
+  index: number;
+  /** FFmpeg's codec name: `"h264"`, `"hevc"`, `"vp9"`, `"av1"`, `"aac"`, `"opus"`… */
+  codec: string;
+  codecLongName: string | null;
+  profile: string | null;
+  /** The FourCC in the container (`"avc1"`, `"hvc1"`), if any. */
+  tag: string | null;
+  bitRate: number | null;
+  duration: number | null;
+  startTime: number | null;
+  /** Frame or packet count, when the container stores it. */
+  frames: number | null;
+  /** ISO 639 language code, or null when undetermined. */
+  language: string | null;
+  title: string | null;
+  default: boolean;
+  forced: boolean;
+  /** A cover picture (album art), not a video. */
+  attachedPicture: boolean;
+  tags: Record<string, string>;
+}
+
+export interface VideoStreamInfo extends StreamCommon {
+  type: "video";
+  /** Coded size, before rotation. */
+  width: number;
+  height: number;
+  /** The size it's shown at: sample aspect ratio and rotation applied. */
+  displayWidth: number;
+  displayHeight: number;
+  /** Degrees clockwise to turn the picture to show it upright: 0, 90, 180 or 270. */
+  rotation: 0 | 90 | 180 | 270;
+  sampleAspectRatio: string | null;
+  displayAspectRatio: string | null;
+  pixelFormat: string | null;
+  bitDepth: number | null;
+  /** The frame rate a player would assume. */
+  frameRate: number | null;
+  averageFrameRate: number | null;
+  variableFrameRate: boolean;
+  colorSpace: string | null;
+  colorPrimaries: string | null;
+  colorTransfer: string | null;
+  colorRange: "tv" | "pc" | null;
+  hdr: "hdr10" | "hlg" | "dolby-vision" | null;
+  fieldOrder: "progressive" | "tt" | "bb" | "tb" | "bt" | null;
+}
+
+export interface AudioStreamInfo extends StreamCommon {
+  type: "audio";
+  sampleRate: number;
+  channels: number;
+  /** `"mono"`, `"stereo"`, `"5.1(side)"`… */
+  channelLayout: string | null;
+  sampleFormat: string | null;
+  bitsPerSample: number | null;
+}
+
+export interface OtherStreamInfo extends StreamCommon {
+  type: "subtitle" | "data" | "attachment";
+}
+
+export type StreamInfo = VideoStreamInfo | AudioStreamInfo | OtherStreamInfo;
+
+export interface ChapterInfo {
+  start: number;
+  end: number;
+  title: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// transcode
+
+/** Delivery codecs by name. Any FFmpeg encoder name works too (`"libvpx-vp9"`). */
+export type VideoCodec = "h264" | "hevc" | "vp9" | "vp8" | "av1" | "prores" | "mjpeg" | "png" | "gif" | "webp" | "ffv1" | (string & {});
+export type AudioCodec = "aac" | "opus" | "mp3" | "flac" | "alac" | "vorbis" | "pcm_s16le" | "pcm_f32le" | (string & {});
+
+/**
+ * Containers by name. Also any FFmpeg muxer name. Guessed from the output
+ * path's extension when omitted, else `"mp4"`.
+ */
+export type ContainerFormat =
+  | "mp4" | "mov" | "m4a" | "webm" | "mkv" | "matroska" | "ogg" | "opus" | "mp3" | "aac" | "adts"
+  | "wav" | "flac" | "aiff" | "caf" | "gif" | "apng" | "webp" | "mpegts" | "ts" | "ivf" | "null"
+  | (string & {});
+
+/**
+ * Use the device's hardware encoder: `"prefer"` (default) tries VideoToolbox
+ * (Apple) or MediaCodec (Android) and falls back to software if it's missing
+ * or fails to start; `"require"` fails instead; `"never"` uses software only.
+ * In the browser this chooses WebCodecs where the codec allows.
+ */
+export type HardwarePreference = "prefer" | "require" | "never";
+
+/**
+ * Speed against compression. `"balanced"` is the default; the faster ones are
+ * meant for previews and on-device work, the slower for archiving.
+ */
+export type EncoderPreset = "fastest" | "fast" | "balanced" | "quality" | "best";
+
+/**
+ * How a picture is fitted into a requested width×height.
+ * - `"inside"` (default): as large as possible within the box, aspect kept; the output takes the scaled size.
+ * - `"contain"`: like inside, then padded with black to exactly width×height.
+ * - `"cover"`: fills width×height, aspect kept, the overflow cropped.
+ * - `"fill"`: stretched to width×height.
+ */
+export type Fit = "inside" | "contain" | "cover" | "fill";
+
+export interface VideoOptions {
+  /**
+   * The codec to encode, `"copy"` to pass the stream through untouched, or
+   * omitted: copy when nothing about the video changes and the container can
+   * hold it, else the container's usual codec (H.264 for MP4/MOV/MKV, VP9 for WebM).
+   */
+  codec?: VideoCodec | "copy";
+  /** A specific FFmpeg encoder (`"libopenh264"`, `"h264_videotoolbox"`). Overrides `codec`'s choice. */
+  encoder?: string;
+  hardware?: HardwarePreference;
+  /** 0–100, higher is better and larger. Default 70. Mapped to each encoder's own scale. */
+  quality?: number;
+  /** The encoder's native constant-rate factor, for encoders that have one (x264, libvpx, SVT-AV1). */
+  crf?: number;
+  /** Target bits per second. Overrides `quality`. */
+  bitrate?: number;
+  /** Ceiling for variable bitrate, bits per second. */
+  maxBitrate?: number;
+  preset?: EncoderPreset;
+  width?: number;
+  height?: number;
+  /** Shrink so neither side exceeds this many pixels (never enlarges). */
+  maxSize?: number;
+  maxWidth?: number;
+  maxHeight?: number;
+  fit?: Fit;
+  /** Constant output frame rate (frames are dropped or repeated). */
+  fps?: number;
+  /** Keep the source rate unless it's above this. */
+  maxFps?: number;
+  /** `"yuv420p"`, `"yuv444p"`, `"p010le"`… Default: 4:2:0 for delivery codecs (10-bit for HDR HEVC). */
+  pixelFormat?: string;
+  /** Seconds between keyframes. Default 2. */
+  keyframeInterval?: number;
+  /** Encoder profile: `"high"`, `"main"`, `"main10"`… */
+  profile?: string;
+  /** An FFmpeg filter chain applied after rotation, before scaling: `"hflip,eq=contrast=1.1"`. */
+  filter?: string;
+  /** Apply the rotation phones record in metadata. Default true. */
+  autoRotate?: boolean;
+  /** Which stream to use, by index (see probe). Default: the main video. */
+  stream?: number;
+  /** Raw encoder options, as FFmpeg names them: `{ tune: "film", "x264-params": "…" }`. */
+  options?: Record<string, string | number | boolean>;
+}
+
+export interface AudioOptions {
+  /**
+   * The codec, `"copy"`, or omitted: copy when nothing changes and the
+   * container takes it, else the container's usual codec (AAC for MP4/M4A,
+   * Opus for WebM/MKV/Ogg, MP3 for .mp3, PCM for WAV).
+   */
+  codec?: AudioCodec | "copy";
+  encoder?: string;
+  /** Bits per second. Default: 64 kb/s per channel (AAC), 48 (Opus); lossless codecs ignore it. */
+  bitrate?: number;
+  /** Hz. Default the source's, adjusted to what the codec takes (Opus: 48000). */
+  sampleRate?: number;
+  /** 1 = mono, 2 = stereo… Default the source's. */
+  channels?: number;
+  /** Gain factor: 0.5 halves, 2 doubles. */
+  volume?: number;
+  /** Loudness-normalise to −16 LUFS (EBU R128). */
+  normalize?: boolean;
+  /** An FFmpeg audio filter chain: `"highpass=f=80,acompressor"`. */
+  filter?: string;
+  stream?: number;
+  options?: Record<string, string | number | boolean>;
+}
+
+/** Limits a job must stay within, for untrusted input. A breach rejects with a `LimitError`. */
+export interface Limits {
+  /** Seconds of input/output. */
+  maxDuration?: Time;
+  maxWidth?: number;
+  maxHeight?: number;
+  /** width × height of the source video. */
+  maxPixels?: number;
+  /** Bytes written. */
+  maxOutputBytes?: number;
+}
+
+/** A piece of one input, when joining several. */
+export interface Segment {
+  start?: Time;
+  end?: Time;
+  duration?: Time;
+}
+
+export interface TranscodeOptions extends JobOptions {
+  /** Where to write. Omitted: the bytes come back in `result.data`. */
+  output?: OutputTarget;
+  /** The container. Default: from `output`'s extension, else `"mp4"`. */
+  format?: ContainerFormat;
+  /** `false` drops video; a codec name is shorthand for `{ codec }`. */
+  video?: false | VideoCodec | "copy" | VideoOptions;
+  /** `false` drops audio; a codec name is shorthand for `{ codec }`. */
+  audio?: false | AudioCodec | "copy" | AudioOptions;
+  /** Copy subtitle streams the container can hold. Default false. */
+  subtitles?: boolean | "copy";
+  /** Start reading here. Frame-exact when video is re-encoded; with copied video, the keyframe before. */
+  start?: Time;
+  /** Stop here (input time). */
+  end?: Time;
+  /** Length to keep from `start`. */
+  duration?: Time;
+  /** One per input, when there are several: each input's own trim. */
+  segments?: Segment[];
+  /**
+   * Container metadata: `"keep"` (default) copies the input's tags,
+   * `"strip"` writes none (removes GPS location, device names), an object
+   * sets or (with null) removes tags on top of what's kept.
+   */
+  metadata?: "keep" | "strip" | Record<string, string | null>;
+  limits?: Limits;
+  /** MP4/MOV: put the index first so playback starts before the download ends. Default true. */
+  faststart?: boolean;
+}
+
+export interface TranscodeResult {
+  /** The muxer used. */
+  format: string;
+  /** Seconds written. */
+  duration: number;
+  /** Bytes written. */
+  size: number;
+  video: {
+    codec: string;
+    /** The encoder used, or null when copied. */
+    encoder: string | null;
+    copied: boolean;
+    /** Whether a hardware encoder did the work. */
+    hardware: boolean;
+    width: number;
+    height: number;
+    pixelFormat: string;
+    frameRate: number | null;
+    frames: number;
+  } | null;
+  audio: {
+    codec: string;
+    encoder: string | null;
+    copied: boolean;
+    sampleRate: number;
+    channels: number;
+    bitRate: number | null;
+  } | null;
+  /** Seconds the job took. */
+  elapsed: number;
+  /** `duration / elapsed`. */
+  speed: number;
+  /** The output, when no `output` was given. */
+  data?: Uint8Array;
+  /** The output's MIME type: `"video/mp4"`, `"audio/mp4"`, `"video/webm"`… */
+  mimeType: string;
+}
+
+// ---------------------------------------------------------------------------
+// thumbnail
+
+export type ImageFormat = "jpeg" | "png" | "webp";
+
+export interface ThumbnailOptions extends JobOptions {
+  /** Where in the video. Default: 10 % in (at most 10 s), past most fade-ins. */
+  at?: Time;
+  /** Decode to the exact time (default) or take the keyframe before it (faster). */
+  exact?: boolean;
+  /** Pick the most typical of ~48 frames from `at` on, skipping black and blurred frames. */
+  representative?: boolean;
+  width?: number;
+  height?: number;
+  maxSize?: number;
+  maxWidth?: number;
+  maxHeight?: number;
+  fit?: Fit;
+  /** Default `"jpeg"`. */
+  format?: ImageFormat;
+  /** 0–100. Default 80. */
+  quality?: number;
+  autoRotate?: boolean;
+}
+
+export interface ThumbnailResult {
+  data: Uint8Array;
+  width: number;
+  height: number;
+  format: ImageFormat;
+  mimeType: string;
+  /** Seconds into the video of the frame taken; null for cover art. */
+  time: number | null;
+}
+
+export interface ThumbnailsOptions extends Omit<ThumbnailOptions, "at"> {
+  /** Evenly spaced thumbnails (from 5 % to 95 % of the duration). */
+  count?: number;
+  /** Or these exact times. */
+  times?: Time[];
+}
+
+// ---------------------------------------------------------------------------
+// waveform
+
+export interface WaveformOptions extends JobOptions {
+  /** How many values. Default 512. */
+  buckets?: number;
+  /** `"mix"` (default) mixes all channels; a number takes one channel. */
+  channel?: "mix" | number;
+  start?: Time;
+  end?: Time;
+  stream?: number;
+}
+
+export interface WaveformResult {
+  /** The highest absolute sample in each bucket, 0–1. */
+  peaks: Float32Array;
+  /** Root mean square of each bucket, 0–1: perceived loudness. */
+  rms: Float32Array;
+  /** Seconds of audio read. */
+  duration: number;
+  sampleRate: number;
+  channels: number;
+}
+
+// ---------------------------------------------------------------------------
+// frames / samples
+
+export interface FramesOptions extends JobOptions {
+  /** Default `"rgba"`. Also `"rgb24"`, `"gray"`, `"yuv420p"`, `"nv12"`, `"bgra"`… */
+  pixelFormat?: string;
+  width?: number;
+  height?: number;
+  maxSize?: number;
+  maxWidth?: number;
+  maxHeight?: number;
+  fit?: Fit;
+  /** Resample to this rate (frames are dropped or repeated). Default: every frame. */
+  fps?: number;
+  start?: Time;
+  end?: Time;
+  duration?: Time;
+  /** Only keyframes: very fast scrubbing previews. */
+  keyframesOnly?: boolean;
+  autoRotate?: boolean;
+  stream?: number;
+}
+
+export interface VideoFrame {
+  /** Seconds from the start of the input. */
+  time: number;
+  duration: number;
+  width: number;
+  height: number;
+  pixelFormat: string;
+  keyframe: boolean;
+  /** Tightly packed: planes one after another, no row padding. */
+  data: Uint8Array;
+  /** Byte offset of each plane in `data` (one for packed formats like rgba). */
+  planes: number[];
+}
+
+export interface FramesInfo {
+  width: number;
+  height: number;
+  pixelFormat: string;
+  frameRate: number | null;
+  rotation: number;
+  duration: number | null;
+  stream: number;
+}
+
+export interface SamplesOptions extends JobOptions {
+  /** Default: the source's rate. */
+  sampleRate?: number;
+  /** Default: the source's channel count. */
+  channels?: number;
+  /** Interleaved 32-bit float (default) or 16-bit integer. */
+  format?: "f32" | "s16";
+  /** Samples per chunk. Default: as decoded (usually 1024–4096). */
+  chunkSize?: number;
+  start?: Time;
+  end?: Time;
+  duration?: Time;
+  stream?: number;
+}
+
+export interface AudioChunk {
+  time: number;
+  duration: number;
+  sampleRate: number;
+  channels: number;
+  /** Samples per channel. */
+  samples: number;
+  format: "f32" | "s16";
+  /** Interleaved samples: `Float32Array` for f32, `Int16Array` for s16. */
+  data: Float32Array | Int16Array;
+}
+
+export interface SamplesInfo {
+  sampleRate: number;
+  channels: number;
+  format: "f32" | "s16";
+  duration: number | null;
+  stream: number;
+}
+
+/** An async iterator of frames or chunks that can also tell what it yields and be closed early. */
+export interface MediaReader<T, Info> extends AsyncIterableIterator<T> {
+  /** What the reader yields (size, rate…), once the input is open. */
+  info(): Promise<Info>;
+  /** Stop and free the decoder. Breaking out of `for await` does this too. */
+  close(): Promise<void>;
+}
+
+// ---------------------------------------------------------------------------
+// capabilities
+
+export interface CodecInfo {
+  name: string;
+  codec: string;
+  type: "video" | "audio" | "subtitle" | "data";
+  hardware: boolean;
+  description: string | null;
+}
+
+export interface FormatInfo {
+  name: string;
+  description: string | null;
+  extensions: string | null;
+  mimeType?: string | null;
+}
+
+export interface Capabilities {
+  /** The engine: `"node"`, `"wasm"` or `"react-native"`. */
+  engine: EngineName;
+  ffmpeg: string;
+  /** `"LGPL version 2.1 or later"` or a GPL variant, as FFmpeg reports. */
+  license: string;
+  /** How the libraries were built: profile, codec libraries, configure flags. */
+  build: Record<string, unknown> | null;
+  decoders: CodecInfo[];
+  encoders: CodecInfo[];
+  demuxers: FormatInfo[];
+  muxers: FormatInfo[];
+  filters: string[];
+  protocols: string[];
+  hardwareDevices: string[];
+  /** Web: whether this page can use threads (cross-origin isolated). */
+  threads?: boolean;
+  /** Web: codecs WebCodecs can encode in hardware here. */
+  webCodecs?: string[];
+}
+
+export type EngineName = "node" | "wasm" | "react-native";

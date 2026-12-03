@@ -1,0 +1,362 @@
+/**
+ * The public API, built once over any {@link Engine}. Each engine package
+ * calls {@link createApi} and re-exports what it returns.
+ *
+ * @module
+ */
+
+import type { Engine, NativeInput, NativeJob, NativeReader, PreparedOutput } from "./engine.js";
+import { LOG_LEVELS, logLevelName } from "./engine.js";
+import { AbortError, InvalidArgumentError, toError } from "./errors.js";
+import { commonInput, commonOutput, descriptorFormat, extensionOf, mimeTypeFor } from "./io.js";
+import type {
+  AudioChunk,
+  Capabilities,
+  FramesInfo,
+  FramesOptions,
+  InputSource,
+  JobOptions,
+  MediaReader,
+  OutputTarget,
+  ProbeOptions,
+  ProbeResult,
+  SamplesInfo,
+  SamplesOptions,
+  ThumbnailOptions,
+  ThumbnailResult,
+  ThumbnailsOptions,
+  Time,
+  TranscodeOptions,
+  TranscodeResult,
+  VideoFrame,
+  WaveformOptions,
+  WaveformResult,
+} from "./types.js";
+
+/** Keys of JobOptions: stripped before options become JSON for the core. */
+const JOB_KEYS = new Set(["signal", "onProgress", "progressInterval", "onLog", "logLevel", "threads", "output"]);
+
+function optionsJson(options: object | undefined): string {
+  if (!options) return "{}";
+  return JSON.stringify(options, (key, value) => (JOB_KEYS.has(key) ? undefined : value));
+}
+
+function jobFrom(options: JobOptions | undefined): NativeJob {
+  const level = options?.logLevel ?? "warning";
+  if (!(level in LOG_LEVELS)) throw new InvalidArgumentError(`logLevel must be one of ${Object.keys(LOG_LEVELS).join(", ")}`);
+  const threads = options?.threads ?? 0;
+  if (!Number.isInteger(threads) || threads < 0) throw new InvalidArgumentError("threads must be a whole number ≥ 0");
+  return {
+    signal: options?.signal,
+    onProgress: options?.onProgress,
+    progressInterval: options?.progressInterval ?? 100,
+    onLog: options?.onLog ? (lvl, message) => options.onLog!({ level: lvl, message }) : undefined,
+    logLevel: level,
+    threads,
+  };
+}
+
+/** Seconds from a Time, for the TS-side helpers (the core parses its own). */
+export function seconds(t: Time): number {
+  if (typeof t === "number") return t;
+  const s = t.trim();
+  if (s.endsWith("ms")) return Number(s.slice(0, -2)) / 1000;
+  const parts = s.split(":").map(Number);
+  if (parts.some((p) => Number.isNaN(p))) throw new InvalidArgumentError(`'${t}' is not a time`);
+  return parts.reduce((acc, p) => acc * 60 + p, 0);
+}
+
+export interface Api {
+  /** Streams, duration, codecs, sizes, rotation, tags and chapters of a media file. Fast: reads only headers. */
+  probe(input: InputSource, options?: ProbeOptions): Promise<ProbeResult>;
+  /**
+   * Convert, compress, resize, trim, rotate, re-container or join media.
+   * Streams are copied untouched when nothing about them changes.
+   * Pass an array to join inputs end to end.
+   */
+  transcode(input: InputSource | InputSource[], options?: TranscodeOptions): Promise<TranscodeResult>;
+  /** One still picture from a video (or an audio file's cover art). */
+  thumbnail(input: InputSource, options?: ThumbnailOptions): Promise<ThumbnailResult>;
+  /** Several stills: `count` evenly spaced, or at `times`. */
+  thumbnails(input: InputSource, options: ThumbnailsOptions): Promise<ThumbnailResult[]>;
+  /** Peaks and loudness of the audio in `buckets` values, for drawing a waveform. */
+  waveform(input: InputSource, options?: WaveformOptions): Promise<WaveformResult>;
+  /** Decoded video frames, as an async iterator. */
+  frames(input: InputSource, options?: FramesOptions): MediaReader<VideoFrame, FramesInfo>;
+  /** Decoded audio as PCM chunks, as an async iterator. */
+  samples(input: InputSource, options?: SamplesOptions): MediaReader<AudioChunk, SamplesInfo>;
+
+  /** Copy the streams into another container, without re-encoding: `.mov` → `.mp4`, `.mkv` → `.mp4`. */
+  remux(input: InputSource, options?: TranscodeOptions): Promise<TranscodeResult>;
+  /** Keep a part. `exact: false` copies the streams (instant, but starts at the keyframe before `start`). */
+  trim(input: InputSource, options: TranscodeOptions & { exact?: boolean }): Promise<TranscodeResult>;
+  /** The audio alone: copied when the container takes it (`.m4a` from an MP4's AAC), else encoded. */
+  extractAudio(input: InputSource, options?: TranscodeOptions): Promise<TranscodeResult>;
+  /** Join inputs end to end, scaling and resampling later ones to match the first. */
+  concat(inputs: InputSource[], options?: TranscodeOptions): Promise<TranscodeResult>;
+
+  /** What this build can decode, encode, read, write and filter. Cached. */
+  capabilities(): Promise<Capabilities>;
+  /** Whether an encoder exists for a codec (`"h264"`, `"opus"`) or encoder name. */
+  canEncode(codec: string): Promise<boolean>;
+  /** Whether a decoder exists for a codec. */
+  canDecode(codec: string): Promise<boolean>;
+  /** The engine this API runs on. */
+  readonly engine: Engine["name"];
+}
+
+export function createApi(engine: Engine): Api {
+  async function input(src: InputSource): Promise<NativeInput> {
+    const own = engine.input ? await engine.input(src) : null;
+    if (own) return own;
+    const common = commonInput(src);
+    if (common) return common;
+    // Strings, URLs and { path } / { url } descriptors the engine didn't take.
+    const format = descriptorFormat(src);
+    let url: string;
+    if (typeof src === "string") url = src;
+    else if (src instanceof URL) url = src.href;
+    else if (src && typeof src === "object" && "path" in src) url = (src as { path: string }).path;
+    else if (src && typeof src === "object" && "url" in src) url = String((src as { url: string | URL }).url);
+    else throw new InvalidArgumentError("unsupported input");
+    return { kind: "url", url, ...(format ? { format } : {}) };
+  }
+
+  async function output(target: OutputTarget | undefined, format: string | undefined): Promise<PreparedOutput> {
+    if (target === undefined) return { output: { kind: "memory", ...(format ? { format } : {}) } };
+    const own = engine.output ? await engine.output(target, format) : null;
+    if (own) return own;
+    const common = commonOutput(target, format);
+    if (common) return common;
+    if (typeof target === "string" || target instanceof URL) {
+      const url = typeof target === "string" ? target : target.href;
+      return { output: { kind: "url", url, ...(format ? { format } : {}) } };
+    }
+    throw new InvalidArgumentError("unsupported output: pass a path, a WritableStream or { write(chunk) }");
+  }
+
+  function checkSignal(options?: JobOptions) {
+    if (options?.signal?.aborted) throw new AbortError();
+  }
+
+  async function run<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (e) {
+      throw toError(e);
+    }
+  }
+
+  const api: Api = {
+    engine: engine.name,
+
+    probe(src, options) {
+      return run(async () => {
+        checkSignal(options);
+        const r = await engine.run("probe", [await input(src)], null, optionsJson(options), jobFrom(options));
+        return JSON.parse(r.json) as ProbeResult;
+      });
+    },
+
+    transcode(src, options = {}) {
+      return run(async () => {
+        checkSignal(options);
+        const sources = Array.isArray(src) ? src : [src];
+        if (sources.length === 0) throw new InvalidArgumentError("transcode needs at least one input");
+        const inputs = await Promise.all(sources.map(input));
+        let format = options.format;
+        if (!format && typeof options.output === "string") format = undefined; // the core guesses from the path
+        const prepared = await output(options.output, format);
+        const opts = { ...options } as TranscodeOptions;
+        if (typeof opts.video === "string") opts.video = { codec: opts.video };
+        if (typeof opts.audio === "string") opts.audio = { codec: opts.audio };
+        try {
+          const r = await engine.run("transcode", inputs, prepared.output, optionsJson(opts), jobFrom(options));
+          await prepared.finish?.();
+          const result = JSON.parse(r.json) as TranscodeResult;
+          if (r.data) result.data = r.data;
+          result.mimeType = mimeTypeFor(result.format, result.video != null);
+          return result;
+        } catch (e) {
+          await prepared.fail?.(e);
+          throw e;
+        }
+      });
+    },
+
+    thumbnail(src, options) {
+      return run(async () => {
+        checkSignal(options);
+        const r = await engine.run("thumbnail", [await input(src)], null, optionsJson(options), jobFrom(options));
+        const meta = JSON.parse(r.json) as Omit<ThumbnailResult, "data">;
+        return { ...meta, data: r.data ?? new Uint8Array() };
+      });
+    },
+
+    async thumbnails(src, options) {
+      checkSignal(options);
+      let times = options.times?.map(seconds);
+      if (!times) {
+        const count = options.count ?? 8;
+        if (!Number.isInteger(count) || count < 1 || count > 1000) throw new InvalidArgumentError("count must be 1–1000");
+        const info = await api.probe(src, { signal: options.signal });
+        const d = info.duration ?? info.video?.duration ?? 0;
+        times = Array.from({ length: count }, (_, i) => (count === 1 ? d / 2 : d * (0.05 + (0.9 * i) / (count - 1))));
+      }
+      const out: ThumbnailResult[] = [];
+      const { count: _c, times: _t, ...rest } = options;
+      for (const at of times) out.push(await api.thumbnail(src, { ...rest, at }));
+      return out;
+    },
+
+    waveform(src, options) {
+      return run(async () => {
+        checkSignal(options);
+        const r = await engine.run("waveform", [await input(src)], null, optionsJson(options), jobFrom(options));
+        const meta = JSON.parse(r.json) as { buckets: number; duration: number; sampleRate: number; channels: number };
+        const bytes = r.data ?? new Uint8Array(meta.buckets * 8);
+        // Copy into an aligned buffer: the bytes may start at any offset.
+        const all = new Float32Array(meta.buckets * 2);
+        new Uint8Array(all.buffer).set(bytes.subarray(0, meta.buckets * 8));
+        return {
+          peaks: all.subarray(0, meta.buckets),
+          rms: all.subarray(meta.buckets),
+          duration: meta.duration,
+          sampleRate: meta.sampleRate,
+          channels: meta.channels,
+        };
+      });
+    },
+
+    frames(src, options) {
+      return reader<VideoFrame, FramesInfo>("frames", src, options, (f) => ({
+        time: f.time,
+        duration: f.duration,
+        width: f.width,
+        height: f.height,
+        pixelFormat: f.format,
+        keyframe: f.keyframe,
+        data: f.data,
+        planes: f.planes,
+      }));
+    },
+
+    samples(src, options) {
+      return reader<AudioChunk, SamplesInfo>("samples", src, options, (f) => {
+        const aligned = f.data.byteOffset % 4 === 0 ? f.data : f.data.slice();
+        const data = f.format === "s16"
+          ? new Int16Array(aligned.buffer, aligned.byteOffset, aligned.byteLength / 2)
+          : new Float32Array(aligned.buffer, aligned.byteOffset, aligned.byteLength / 4);
+        return { time: f.time, duration: f.duration, sampleRate: f.sampleRate, channels: f.channels, samples: f.samples, format: f.format as "f32" | "s16", data };
+      });
+    },
+
+    remux(src, options = {}) {
+      return api.transcode(src, { ...options, video: options.video ?? "copy", audio: options.audio ?? "copy" });
+    },
+
+    trim(src, options) {
+      const { exact = true, ...rest } = options;
+      if (rest.start === undefined && rest.end === undefined && rest.duration === undefined)
+        return Promise.reject(new InvalidArgumentError("trim needs start, end or duration"));
+      return api.transcode(src, exact ? rest : { ...rest, video: rest.video ?? "copy", audio: rest.audio ?? "copy" });
+    },
+
+    extractAudio(src, options = {}) {
+      const format = options.format ?? (typeof options.output === "string" ? undefined : "m4a");
+      return api.transcode(src, { ...options, ...(format ? { format } : {}), video: false });
+    },
+
+    concat(inputs, options) {
+      if (!Array.isArray(inputs) || inputs.length === 0) return Promise.reject(new InvalidArgumentError("concat needs inputs"));
+      return api.transcode(inputs, options);
+    },
+
+    async capabilities() {
+      return (capsPromise ??= (async () => {
+        const core = JSON.parse(await engine.capabilities()) as Omit<Capabilities, "engine">;
+        const extra = engine.extraCapabilities ? await engine.extraCapabilities() : {};
+        return { engine: engine.name, ...core, ...extra } as Capabilities;
+      })());
+    },
+
+    async canEncode(codec) {
+      const caps = await api.capabilities();
+      const c = codec.toLowerCase();
+      const alias: Record<string, string> = { h265: "hevc", avc: "h264", mp3: "mp3", jpeg: "mjpeg", jpg: "mjpeg" };
+      const want = alias[c] ?? c;
+      return caps.encoders.some((e) => e.name === c || e.codec === want);
+    },
+
+    async canDecode(codec) {
+      const caps = await api.capabilities();
+      const c = codec.toLowerCase();
+      return caps.decoders.some((d) => d.name === c || d.codec === c);
+    },
+  };
+
+  let capsPromise: Promise<Capabilities> | undefined;
+
+  function reader<T, Info>(
+    kind: "frames" | "samples",
+    src: InputSource,
+    options: (FramesOptions | SamplesOptions) | undefined,
+    map: (f: import("./engine.js").NativeFrame) => T,
+  ): MediaReader<T, Info> {
+    let opened: Promise<NativeReader> | undefined;
+    let done = false;
+    const open = () =>
+      (opened ??= (async () => {
+        checkSignal(options);
+        try {
+          return await engine.open(kind, await input(src), optionsJson(options), jobFrom(options));
+        } catch (e) {
+          throw toError(e);
+        }
+      })());
+    const close = async () => {
+      if (done) return;
+      done = true;
+      if (opened) await (await opened.catch(() => null))?.close();
+    };
+    const it: MediaReader<T, Info> = {
+      async info() {
+        return JSON.parse((await open()).info) as Info;
+      },
+      async next() {
+        if (done) return { value: undefined, done: true };
+        try {
+          const r = await open();
+          const f = await r.next();
+          if (!f) {
+            await close();
+            return { value: undefined, done: true };
+          }
+          return { value: map(f), done: false };
+        } catch (e) {
+          await close();
+          throw toError(e);
+        }
+      },
+      async return() {
+        await close();
+        return { value: undefined, done: true };
+      },
+      close,
+      [Symbol.asyncIterator]() {
+        return it;
+      },
+    };
+    return it;
+  }
+
+  return api;
+}
+
+/** Whether a path's extension implies a container, for engines that need it. */
+export function formatFromPath(path: string): string | undefined {
+  const ext = extensionOf(path);
+  return ext === "m4a" ? "ipod" : ext === "mkv" ? "matroska" : ext;
+}
+
+export { logLevelName };

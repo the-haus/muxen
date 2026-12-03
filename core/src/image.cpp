@@ -1,0 +1,224 @@
+// thumbnail(): one still picture from a video (or an audio file's cover art).
+
+#include "internal.hpp"
+
+namespace ffb {
+
+namespace {
+
+struct Size { int w, h; };
+
+Size fitSize(int sw, int sh, const json& o) {
+  auto w = o.contains("width") && !o["width"].is_null() ? std::optional<int>(o["width"].get<int>()) : std::nullopt;
+  auto h = o.contains("height") && !o["height"].is_null() ? std::optional<int>(o["height"].get<int>()) : std::nullopt;
+  int maxW = opt<int>(o, "maxWidth", opt<int>(o, "maxSize", 0));
+  int maxH = opt<int>(o, "maxHeight", opt<int>(o, "maxSize", 0));
+  std::string fit = opt<std::string>(o, "fit", "inside");
+  double W = sw, H = sh;
+  if (w && h) {
+    if (fit == "inside") {
+      double s = std::min(*w / W, *h / H);
+      return {std::max(1, static_cast<int>(std::lround(W * s))), std::max(1, static_cast<int>(std::lround(H * s)))};
+    }
+    return {*w, *h};
+  }
+  if (w) { H = H * *w / W; W = *w; }
+  else if (h) { W = W * *h / H; H = *h; }
+  double s = 1;
+  if (maxW > 0 && W > maxW) s = std::min(s, maxW / W);
+  if (maxH > 0 && H > maxH) s = std::min(s, maxH / H);
+  return {std::max(1, static_cast<int>(std::lround(W * s))), std::max(1, static_cast<int>(std::lround(H * s)))};
+}
+
+struct ImageCodec {
+  const AVCodec* codec;
+  AVPixelFormat pix;
+  const char* mime;
+  const char* format;
+};
+
+ImageCodec imageCodec(const std::string& format, bool alpha) {
+  if (format == "png") return {avcodec_find_encoder_by_name("png"), alpha ? AV_PIX_FMT_RGBA : AV_PIX_FMT_RGB24, "image/png", "png"};
+  if (format == "webp") {
+    const AVCodec* c = avcodec_find_encoder_by_name("libwebp");
+    if (!c) throw Error(Code::Unsupported, "this build has no WebP encoder");
+    return {c, alpha ? AV_PIX_FMT_YUVA420P : AV_PIX_FMT_YUV420P, "image/webp", "webp"};
+  }
+  if (format == "jpeg" || format == "jpg" || format.empty())
+    return {avcodec_find_encoder_by_name("mjpeg"), AV_PIX_FMT_YUVJ420P, "image/jpeg", "jpeg"};
+  throw Error(Code::InvalidArgument, "format must be jpeg, png or webp");
+}
+
+}  // namespace
+
+/// Encodes one frame (already in codec.pix) as a picture.
+static std::vector<uint8_t> encodeImage(Job& job, AVFrame* f, const ImageCodec& ic, int quality) {
+  if (!ic.codec) throw Error(Code::Unsupported, std::string("this build has no ") + ic.format + " encoder");
+  CodecPtr c(avcodec_alloc_context3(ic.codec));
+  c->width = f->width;
+  c->height = f->height;
+  c->pix_fmt = static_cast<AVPixelFormat>(f->format);
+  c->time_base = {1, 25};
+  c->color_range = AVCOL_RANGE_JPEG;
+  AVDictionary* d = nullptr;
+  std::string name = ic.codec->name;
+  if (name == "mjpeg") {
+    c->flags |= AV_CODEC_FLAG_QSCALE;
+    c->global_quality = FF_QP2LAMBDA * std::clamp(static_cast<int>(std::lround(31 - quality * 0.29)), 2, 31);
+    c->strict_std_compliance = FF_COMPLIANCE_UNOFFICIAL;
+  } else if (name == "libwebp") {
+    av_dict_set_int(&d, "quality", quality, 0);
+    av_dict_set(&d, "preset", "picture", 0);
+  } else if (name == "png") {
+    av_dict_set(&d, "pred", "mixed", 0);
+    c->compression_level = 6;
+  }
+  JobScope scope(job);
+  int ret = avcodec_open2(c.get(), ic.codec, &d);
+  av_dict_free(&d);
+  check(job, ret, Code::Unsupported, std::string("can't open the ") + ic.codec->name + " encoder");
+  f->pts = 0;
+  check(job, avcodec_send_frame(c.get(), f), Code::Internal, "encoding the picture");
+  check(job, avcodec_send_frame(c.get(), nullptr), Code::Internal, "encoding the picture");
+  auto pkt = makePacket();
+  std::vector<uint8_t> out;
+  while (avcodec_receive_packet(c.get(), pkt.get()) >= 0) {
+    out.insert(out.end(), pkt->data, pkt->data + pkt->size);
+    av_packet_unref(pkt.get());
+  }
+  if (out.empty()) throw Error(Code::Internal, "the encoder produced no picture");
+  return out;
+}
+
+Result thumbnail(Job& job, const Input& input, const std::string& options) {
+  json o = parseOptions(options);
+  JobScope scope(job);
+  InputFile in(job, input, true);
+  int idx = in.bestStream(AVMEDIA_TYPE_VIDEO);
+  bool cover = false;
+  if (idx < 0) {
+    // An audio file's embedded artwork.
+    for (unsigned i = 0; i < in.fmt->nb_streams; i++)
+      if (in.fmt->streams[i]->disposition & AV_DISPOSITION_ATTACHED_PIC) { idx = static_cast<int>(i); cover = true; break; }
+  } else {
+    cover = (in.fmt->streams[idx]->disposition & AV_DISPOSITION_ATTACHED_PIC) != 0;
+  }
+  if (idx < 0) throw Error(Code::NoStream, "the input has no video or picture");
+  AVStream* st = in.fmt->streams[idx];
+  discardOthers(in.fmt, {idx});
+
+  double duration = in.duration();
+  double base = in.fmt->start_time != AV_NOPTS_VALUE ? static_cast<double>(in.fmt->start_time) / AV_TIME_BASE : 0;
+  double at = 0;
+  if (auto t = optTime(o, "at")) at = *t;
+  else if (duration > 0) at = std::min(duration * 0.1, 10.0);  // past a fade-in, early enough to be cheap
+  if (duration > 0 && at >= duration) at = std::max(0.0, duration - 0.05);
+  if (at < 0) throw Error(Code::InvalidArgument, "at must be ≥ 0");
+  bool exact = opt<bool>(o, "exact", true);
+  bool representative = opt<bool>(o, "representative", false);
+  bool autoRotate = opt<bool>(o, "autoRotate", true);
+  int quality = std::clamp(opt<int>(o, "quality", 80), 0, 100);
+  std::string format = opt<std::string>(o, "format", "jpeg");
+
+  CodecPtr dec = openDecoder(job, st);
+  if (!exact) dec->skip_frame = AVDISCARD_NONKEY;
+
+  if (!cover && at > 0) {
+    int64_t ts = static_cast<int64_t>((base + at) * AV_TIME_BASE);
+    avformat_seek_file(in.fmt, -1, INT64_MIN, ts, ts, 0);
+  }
+
+  int rot = autoRotate && !cover ? InputFile::rotation(st) : 0;
+  int sw = dec->width, sh = dec->height;
+  AVRational sar = av_guess_sample_aspect_ratio(in.fmt, st, nullptr);
+  if (sar.num > 0 && sar.den > 0 && sar.num != sar.den) sw = static_cast<int>(std::lround(sw * av_q2d(sar)));
+  if (rot == 90 || rot == 270) std::swap(sw, sh);
+  Size size = fitSize(sw, sh, o);
+  const AVPixFmtDescriptor* pd = av_pix_fmt_desc_get(dec->pix_fmt);
+  bool alpha = pd && (pd->flags & AV_PIX_FMT_FLAG_ALPHA);
+  ImageCodec ic = imageCodec(format, alpha);
+
+  std::vector<std::string> chain;
+  if (representative) chain.push_back("thumbnail=n=48");
+  if (rot) chain.push_back(rotationFilter(rot));
+  chain.push_back(fitFilter(size.w, size.h, opt<std::string>(o, "fit", "inside")));
+  chain.push_back("setsar=1");
+  chain.push_back(std::string("format=") + av_get_pix_fmt_name(ic.pix));
+
+  auto frame = makeFrame();
+  auto out = makeFrame();
+  auto pkt = makePacket();
+  Graph g;
+  bool built = false;
+  bool got = false;
+  double gotTime = 0;
+  const double target = base + at;
+
+  auto tryPull = [&]() {
+    int r = av_buffersink_get_frame(g.sink, out.get());
+    if (r >= 0) { got = true; return true; }
+    if (r != AVERROR(EAGAIN) && r != AVERROR_EOF) check(job, r, Code::Internal, "filtering the picture");
+    return false;
+  };
+  auto feed = [&](AVFrame* f) {
+    if (!built) {
+      g = buildGraph(job, "buffer", videoSourceArgs(dec.get(), st->time_base), "buffersink", joinFilters(chain));
+      built = true;
+    }
+    check(job, av_buffersrc_add_frame_flags(g.src, f, AV_BUFFERSRC_FLAG_KEEP_REF), Code::Internal, "filter input");
+    return tryPull();
+  };
+
+  AVFrame* candidate = nullptr;  // the last frame before `target`, used if nothing reaches it
+  auto lastBefore = makeFrame();
+  bool haveLast = false;
+  while (!got) {
+    job.throwIfCancelled();
+    int ret = av_read_frame(in.fmt, pkt.get());
+    bool eof = ret < 0;
+    if (!eof && pkt->stream_index != idx) { av_packet_unref(pkt.get()); continue; }
+    ret = avcodec_send_packet(dec.get(), eof ? nullptr : pkt.get());
+    av_packet_unref(pkt.get());
+    while (!got) {
+      int r = avcodec_receive_frame(dec.get(), frame.get());
+      if (r < 0) break;
+      double t = toSeconds(frame->best_effort_timestamp, st->time_base);
+      bool reached = cover || !exact || !std::isfinite(t) || t + 1e-3 >= target;
+      if (reached) {
+        gotTime = std::isfinite(t) ? t - base : at;
+        feed(frame.get());
+      } else {
+        av_frame_unref(lastBefore.get());
+        av_frame_move_ref(lastBefore.get(), frame.get());
+        haveLast = true;
+      }
+      av_frame_unref(frame.get());
+    }
+    if (eof) break;
+  }
+  if (!got && built) {
+    (void)av_buffersrc_add_frame(g.src, nullptr);
+    tryPull();
+  }
+  if (!got && haveLast) {
+    // `at` was past the last frame we could decode: use that last frame.
+    gotTime = toSeconds(lastBefore->best_effort_timestamp, st->time_base) - base;
+    candidate = lastBefore.get();
+    feed(candidate);
+    if (!got) { (void)av_buffersrc_add_frame(g.src, nullptr); tryPull(); }
+  }
+  if (!got) throw Error(Code::InvalidInput, "no frame could be decoded");
+
+  int quality100 = quality;
+  std::vector<uint8_t> bytes = encodeImage(job, out.get(), ic, quality100);
+  json r = json::object();
+  r["width"] = out->width;
+  r["height"] = out->height;
+  r["format"] = ic.format;
+  r["mimeType"] = ic.mime;
+  r["time"] = cover ? json(nullptr) : json(std::max(0.0, gotTime));
+  r["size"] = bytes.size();
+  return {r.dump(), std::move(bytes)};
+}
+
+}  // namespace ffb

@@ -1,0 +1,200 @@
+/**
+ * Turning the many things users pass as input/output into the few kinds an
+ * engine understands. Engines handle their own platform types first (paths,
+ * Node streams, web Files), then fall back to these shared rules.
+ *
+ * @module
+ */
+
+import type { NativeInput, PreparedOutput } from "./engine.js";
+import { InvalidArgumentError } from "./errors.js";
+import type { ByteSink, InputSource, OutputTarget, RandomAccessSource } from "./types.js";
+
+export function isBlob(v: unknown): v is Blob {
+  return typeof Blob !== "undefined" && v instanceof Blob;
+}
+
+export function isReadableStream(v: unknown): v is ReadableStream<Uint8Array> {
+  return typeof ReadableStream !== "undefined" && v instanceof ReadableStream;
+}
+
+export function isAsyncIterable(v: unknown): v is AsyncIterable<Uint8Array> {
+  return v != null && typeof (v as AsyncIterable<unknown>)[Symbol.asyncIterator] === "function";
+}
+
+export function isRandomAccess(v: unknown): v is RandomAccessSource {
+  return v != null && typeof v === "object" && typeof (v as RandomAccessSource).read === "function" &&
+    typeof (v as RandomAccessSource).size === "number";
+}
+
+export function toBytes(v: ArrayBuffer | ArrayBufferView): Uint8Array {
+  if (v instanceof Uint8Array) return v;
+  if (ArrayBuffer.isView(v)) return new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+  return new Uint8Array(v);
+}
+
+/** A Blob read in slices: random access without loading it. */
+export function blobSource(blob: Blob): RandomAccessSource {
+  return {
+    size: blob.size,
+    async read(offset, length) {
+      return new Uint8Array(await blob.slice(offset, offset + length).arrayBuffer());
+    },
+  };
+}
+
+/** Pull-based reader over a web stream or any async iterable. */
+export function streamReader(src: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>): { read(): Promise<Uint8Array | null>; cancel(): void } {
+  if (isReadableStream(src)) {
+    const reader = src.getReader();
+    return {
+      async read() {
+        const { value, done } = await reader.read();
+        return done ? null : toBytes(value);
+      },
+      cancel() { reader.cancel().catch(() => {}); },
+    };
+  }
+  const it = src[Symbol.asyncIterator]();
+  return {
+    async read() {
+      const { value, done } = await it.next();
+      return done ? null : toBytes(value as Uint8Array);
+    },
+    cancel() { it.return?.()?.catch?.(() => {}); },
+  };
+}
+
+/** The shared input rules. Returns null for strings and URLs, which engines resolve. */
+export function commonInput(src: InputSource): NativeInput | null {
+  if (src == null) throw new InvalidArgumentError("no input given");
+  if (typeof src === "string" || src instanceof URL) return null;
+  if (src instanceof ArrayBuffer || ArrayBuffer.isView(src)) return { kind: "bytes", data: toBytes(src) };
+  if (isBlob(src)) return { kind: "random", ...blobSource(src) };
+  if (isReadableStream(src)) return { kind: "stream", ...streamReader(src) };
+  if (isRandomAccess(src)) return { kind: "random", size: src.size, read: src.read.bind(src) };
+  if (typeof src === "object") {
+    const d = src as Record<string, unknown>;
+    const format = typeof d.format === "string" ? d.format : undefined;
+    const withFormat = (n: NativeInput | null): NativeInput | null => (n && format ? { ...n, format } : n);
+    if ("data" in d && d.data != null) return withFormat({ kind: "bytes", data: toBytes(d.data as ArrayBuffer) });
+    if ("blob" in d && isBlob(d.blob)) return withFormat({ kind: "random", ...blobSource(d.blob) });
+    if ("source" in d && isRandomAccess(d.source)) return withFormat({ kind: "random", size: d.source.size, read: d.source.read.bind(d.source) });
+    if ("stream" in d && d.stream != null) {
+      const r = streamReader(d.stream as ReadableStream<Uint8Array>);
+      return withFormat({ kind: "stream", ...r, ...(typeof d.size === "number" ? { size: d.size } : {}) });
+    }
+    if ("path" in d || "url" in d) return null;
+    if (isAsyncIterable(src)) return { kind: "stream", ...streamReader(src) };
+  }
+  throw new InvalidArgumentError("unsupported input: pass a path, URL, bytes, Blob, stream or { source }");
+}
+
+/** The format named by a descriptor (`{ path, format }`), if any. */
+export function descriptorFormat(src: InputSource): string | undefined {
+  if (src && typeof src === "object" && !(src instanceof URL) && "format" in src && typeof (src as { format?: unknown }).format === "string") {
+    return (src as { format: string }).format;
+  }
+  return undefined;
+}
+
+/** The shared output rules: sinks and web streams. Null for what engines resolve (paths). */
+export function commonOutput(target: OutputTarget, format: string | undefined): PreparedOutput | null {
+  if (typeof target === "string" || target instanceof URL) return null;
+  if (typeof WritableStream !== "undefined" && target instanceof WritableStream) {
+    const writer = target.getWriter();
+    return {
+      output: { kind: "sink", ...(format ? { format } : {}), write: (chunk) => writer.write(chunk.slice()) },
+      finish: () => writer.close(),
+      fail: (e) => writer.abort(e).catch(() => {}),
+    };
+  }
+  const sink = target as ByteSink;
+  if (sink && typeof sink.write === "function") {
+    return {
+      output: {
+        kind: "sink",
+        ...(format ? { format } : {}),
+        write: (chunk) => sink.write(chunk.slice()),
+        ...(sink.seek ? { seek: (p: number) => sink.seek!(p) } : {}),
+      },
+      finish: async () => { await sink.close?.(); },
+      fail: async () => { await sink.close?.(); },
+    };
+  }
+  return null;
+}
+
+/** The extension of a path or URL, lower-case, without the dot. */
+export function extensionOf(path: string): string | undefined {
+  const clean = path.split(/[?#]/)[0] ?? "";
+  const m = /\.([a-z0-9]+)$/i.exec(clean);
+  return m ? m[1]!.toLowerCase() : undefined;
+}
+
+const MIME: Record<string, string> = {
+  mp4: "video/mp4", mov: "video/quicktime", ipod: "audio/mp4", m4a: "audio/mp4", "3gp": "video/3gpp",
+  webm: "video/webm", matroska: "video/x-matroska", mkv: "video/x-matroska", ogg: "audio/ogg", opus: "audio/ogg; codecs=opus",
+  mp3: "audio/mpeg", adts: "audio/aac", aac: "audio/aac", wav: "audio/wav", flac: "audio/flac", aiff: "audio/aiff",
+  caf: "audio/x-caf", gif: "image/gif", apng: "image/apng", webp: "image/webp", mpegts: "video/mp2t", ivf: "video/x-ivf",
+  image2: "image/jpeg", image2pipe: "image/jpeg", mjpeg: "image/jpeg", png: "image/png",
+};
+
+/** The MIME type for a muxer; audio-only MP4/WebM get audio types. */
+export function mimeTypeFor(format: string, hasVideo: boolean): string {
+  if (!hasVideo) {
+    if (format === "mp4" || format === "mov") return "audio/mp4";
+    if (format === "webm") return "audio/webm";
+    if (format === "matroska") return "audio/x-matroska";
+  }
+  return MIME[format] ?? "application/octet-stream";
+}
+
+/**
+ * An http(s) URL as an input, through `fetch`: random access with Range
+ * requests when the server allows them (read in 1 MiB blocks), else one
+ * streamed GET. The same on every engine, whatever TLS the native build has.
+ */
+export async function httpInput(url: string, format?: string, init?: RequestInit): Promise<NativeInput> {
+  const fmt = format ? { format } : {};
+  let size = -1;
+  let ranges = false;
+  try {
+    const head = await fetch(url, { ...init, method: "HEAD" });
+    if (head.ok) {
+      size = Number(head.headers.get("content-length") ?? -1);
+      ranges = (head.headers.get("accept-ranges") ?? "").includes("bytes");
+    }
+  } catch {
+    // Some servers refuse HEAD: fall through to a probe with a range GET.
+  }
+  if (!ranges || !(size > 0)) {
+    const probe = await fetch(url, { ...init, headers: { ...(init?.headers as Record<string, string> | undefined), Range: "bytes=0-0" } });
+    const cr = probe.headers.get("content-range");
+    if (probe.status === 206 && cr) {
+      const total = Number(cr.split("/")[1]);
+      if (total > 0) { size = total; ranges = true; }
+    }
+    await probe.body?.cancel().catch(() => {});
+  }
+  if (ranges && size > 0) {
+    return {
+      kind: "random",
+      size,
+      ...fmt,
+      async read(offset, length) {
+        const end = Math.min(size, offset + length) - 1;
+        const r = await fetch(url, { ...init, headers: { ...(init?.headers as Record<string, string> | undefined), Range: `bytes=${offset}-${end}` } });
+        if (!r.ok) throw new Error(`IO: HTTP ${r.status} reading ${url}`);
+        return new Uint8Array(await r.arrayBuffer());
+      },
+    };
+  }
+  const res = await fetch(url, init);
+  if (!res.ok || !res.body) throw new InvalidArgumentError(`HTTP ${res.status} for ${url}`);
+  return { kind: "stream", ...streamReader(res.body), ...(size > 0 ? { size } : {}), ...fmt };
+}
+
+export function isHttpUrl(s: string): boolean {
+  return /^https?:\/\//i.test(s);
+}

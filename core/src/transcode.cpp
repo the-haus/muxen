@@ -1,0 +1,1208 @@
+// transcode(): inputs → (decode → filter → encode | copy) → one output.
+//
+// One video and one audio stream are written (plus copied subtitles for a
+// single input). Several inputs are joined end to end ("segments"); each may
+// be trimmed. The encoders are opened once, from the first input, and later
+// inputs are scaled/resampled to match, so any mix of sources can be joined.
+//
+// Timestamps: each segment's filter graph trims to [start, end) in the
+// input's own clock and shifts so the segment starts at 0; the engine adds the
+// running offset of the segments before it. Video and audio of one segment
+// share that shift, so their sync survives (an audio track that starts 30 ms
+// late still does).
+
+#include <algorithm>
+#include <map>
+#include <sstream>
+
+#include "internal.hpp"
+
+namespace ffb {
+namespace {
+
+// ---------------------------------------------------------------------------
+// Options
+
+struct VideoOpts {
+  bool enabled = true;
+  std::string codec;  // "" = choose for the container; "copy"
+  std::string encoder;
+  std::string hardware = "prefer";
+  std::optional<int> quality, crf;
+  std::optional<int64_t> bitrate, maxBitrate;
+  std::string preset = "balanced";
+  std::optional<int> width, height, maxWidth, maxHeight;
+  std::string fit = "inside";
+  std::optional<double> fps, maxFps;
+  std::string pixelFormat;
+  double keyframeInterval = 2.0;
+  std::string profile;
+  std::string filter;
+  bool autoRotate = true;
+  int stream = -1;
+  json options = json::object();
+  bool explicitlyRequested = false;
+};
+
+struct AudioOpts {
+  bool enabled = true;
+  std::string codec;
+  std::string encoder;
+  std::optional<int64_t> bitrate;
+  std::optional<int> sampleRate, channels;
+  std::optional<double> volume;
+  bool normalize = false;
+  std::string filter;
+  int stream = -1;
+  json options = json::object();
+};
+
+struct Segment {
+  std::optional<double> start, end;
+};
+
+struct Limits {
+  std::optional<double> maxDuration;
+  std::optional<int> maxWidth, maxHeight;
+  std::optional<int64_t> maxPixels, maxOutputBytes;
+};
+
+struct Options {
+  std::string format;
+  VideoOpts video;
+  AudioOpts audio;
+  bool subtitles = false;
+  std::vector<Segment> segments;
+  std::string metadataMode = "keep";
+  json metadata = json::object();
+  Limits limits;
+  bool faststart = true;
+};
+
+std::string lower(std::string s) {
+  for (auto& c : s) c = static_cast<char>(std::tolower(c));
+  return s;
+}
+
+template <typename T>
+std::optional<T> optional(const json& o, const char* key) {
+  auto it = o.find(key);
+  if (it == o.end() || it->is_null()) return std::nullopt;
+  try {
+    return it->get<T>();
+  } catch (const std::exception&) {
+    throw Error(Code::InvalidArgument, std::string("option '") + key + "' has the wrong type");
+  }
+}
+
+Options parse(const json& o, size_t inputCount) {
+  Options opt;
+  opt.format = opt.format.empty() ? ffb::opt<std::string>(o, "format", "") : opt.format;
+
+  auto v = o.find("video");
+  if (v != o.end()) {
+    if (v->is_boolean()) opt.video.enabled = v->get<bool>();
+    else if (v->is_string()) { opt.video.codec = lower(v->get<std::string>()); opt.video.explicitlyRequested = true; }
+    else if (v->is_object()) {
+      const json& j = *v;
+      opt.video.explicitlyRequested = true;
+      opt.video.codec = lower(ffb::opt<std::string>(j, "codec", ""));
+      opt.video.encoder = ffb::opt<std::string>(j, "encoder", "");
+      opt.video.hardware = ffb::opt<std::string>(j, "hardware", "prefer");
+      opt.video.quality = optional<int>(j, "quality");
+      opt.video.crf = optional<int>(j, "crf");
+      opt.video.bitrate = optional<int64_t>(j, "bitrate");
+      opt.video.maxBitrate = optional<int64_t>(j, "maxBitrate");
+      opt.video.preset = ffb::opt<std::string>(j, "preset", "balanced");
+      opt.video.width = optional<int>(j, "width");
+      opt.video.height = optional<int>(j, "height");
+      opt.video.maxWidth = optional<int>(j, "maxWidth");
+      opt.video.maxHeight = optional<int>(j, "maxHeight");
+      if (auto ms = optional<int>(j, "maxSize")) {
+        if (!opt.video.maxWidth) opt.video.maxWidth = *ms;
+        if (!opt.video.maxHeight) opt.video.maxHeight = *ms;
+      }
+      opt.video.fit = ffb::opt<std::string>(j, "fit", "inside");
+      opt.video.fps = optional<double>(j, "fps");
+      opt.video.maxFps = optional<double>(j, "maxFps");
+      opt.video.pixelFormat = ffb::opt<std::string>(j, "pixelFormat", "");
+      opt.video.keyframeInterval = ffb::opt<double>(j, "keyframeInterval", 2.0);
+      opt.video.profile = ffb::opt<std::string>(j, "profile", "");
+      opt.video.filter = ffb::opt<std::string>(j, "filter", "");
+      opt.video.autoRotate = ffb::opt<bool>(j, "autoRotate", true);
+      opt.video.stream = ffb::opt<int>(j, "stream", -1);
+      if (j.contains("options") && j["options"].is_object()) opt.video.options = j["options"];
+    } else if (!v->is_null()) throw Error(Code::InvalidArgument, "video must be false, a codec name or an object");
+  }
+  auto a = o.find("audio");
+  if (a != o.end()) {
+    if (a->is_boolean()) opt.audio.enabled = a->get<bool>();
+    else if (a->is_string()) opt.audio.codec = lower(a->get<std::string>());
+    else if (a->is_object()) {
+      const json& j = *a;
+      opt.audio.codec = lower(ffb::opt<std::string>(j, "codec", ""));
+      opt.audio.encoder = ffb::opt<std::string>(j, "encoder", "");
+      opt.audio.bitrate = optional<int64_t>(j, "bitrate");
+      opt.audio.sampleRate = optional<int>(j, "sampleRate");
+      opt.audio.channels = optional<int>(j, "channels");
+      opt.audio.volume = optional<double>(j, "volume");
+      opt.audio.normalize = ffb::opt<bool>(j, "normalize", false);
+      opt.audio.filter = ffb::opt<std::string>(j, "filter", "");
+      opt.audio.stream = ffb::opt<int>(j, "stream", -1);
+      if (j.contains("options") && j["options"].is_object()) opt.audio.options = j["options"];
+    } else if (!a->is_null()) throw Error(Code::InvalidArgument, "audio must be false, a codec name or an object");
+  }
+  auto s = o.find("subtitles");
+  if (s != o.end() && !s->is_null()) opt.subtitles = s->is_boolean() ? s->get<bool>() : s->is_string() && s->get<std::string>() == "copy";
+
+  opt.segments.resize(inputCount);
+  if (o.contains("segments") && o["segments"].is_array()) {
+    const json& segs = o["segments"];
+    for (size_t i = 0; i < segs.size() && i < inputCount; i++) {
+      if (!segs[i].is_object()) continue;
+      opt.segments[i].start = optTime(segs[i], "start");
+      opt.segments[i].end = optTime(segs[i], "end");
+      if (auto d = optTime(segs[i], "duration")) opt.segments[i].end = opt.segments[i].start.value_or(0) + *d;
+    }
+  }
+  if (inputCount == 1) {
+    if (auto t = optTime(o, "start")) opt.segments[0].start = t;
+    if (auto t = optTime(o, "end")) opt.segments[0].end = t;
+    if (auto d = optTime(o, "duration")) opt.segments[0].end = opt.segments[0].start.value_or(0) + *d;
+  }
+  for (const auto& seg : opt.segments) {
+    if (seg.start && *seg.start < 0) throw Error(Code::InvalidArgument, "start must be ≥ 0");
+    if (seg.start && seg.end && *seg.end <= *seg.start) throw Error(Code::InvalidArgument, "end must be after start");
+  }
+
+  auto m = o.find("metadata");
+  if (m != o.end() && !m->is_null()) {
+    if (m->is_string()) opt.metadataMode = m->get<std::string>();
+    else if (m->is_object()) opt.metadata = *m;
+    else if (m->is_boolean()) opt.metadataMode = m->get<bool>() ? "keep" : "strip";
+  }
+  if (o.contains("limits") && o["limits"].is_object()) {
+    const json& l = o["limits"];
+    opt.limits.maxDuration = optTime(l, "maxDuration");
+    opt.limits.maxWidth = optional<int>(l, "maxWidth");
+    opt.limits.maxHeight = optional<int>(l, "maxHeight");
+    opt.limits.maxPixels = optional<int64_t>(l, "maxPixels");
+    opt.limits.maxOutputBytes = optional<int64_t>(l, "maxOutputBytes");
+  }
+  opt.faststart = ffb::opt<bool>(o, "faststart", true);
+  return opt;
+}
+
+// ---------------------------------------------------------------------------
+// Codec choices
+
+struct Defaults { std::string video, audio; };
+
+Defaults defaultsFor(const std::string& fmt) {
+  static const std::map<std::string, Defaults> table = {
+      {"mp4", {"h264", "aac"}},    {"mov", {"h264", "aac"}},      {"3gp", {"h264", "aac"}},
+      {"ipod", {"", "aac"}},       {"webm", {"vp9", "opus"}},     {"matroska", {"h264", "opus"}},
+      {"ogg", {"", "opus"}},       {"opus", {"", "opus"}},        {"mp3", {"", "mp3"}},
+      {"adts", {"", "aac"}},       {"wav", {"", "pcm_s16le"}},    {"flac", {"", "flac"}},
+      {"aiff", {"", "pcm_s16be"}}, {"caf", {"", "aac"}},          {"gif", {"gif", ""}},
+      {"apng", {"apng", ""}},      {"webp", {"libwebp_anim", ""}}, {"mpegts", {"h264", "aac"}},
+      {"hls", {"h264", "aac"}},    {"ivf", {"vp9", ""}},          {"null", {"rawvideo", "pcm_s16le"}},
+  };
+  auto it = table.find(fmt);
+  return it == table.end() ? Defaults{} : it->second;
+}
+
+struct Candidate { const AVCodec* codec; bool hardware; };
+
+bool isHardwareEncoder(const AVCodec* c) {
+  std::string n = c->name;
+  for (const char* k : {"videotoolbox", "mediacodec", "vaapi", "nvenc", "qsv", "amf", "_mf", "v4l2m2m", "vulkan"})
+    if (n.find(k) != std::string::npos) return true;
+  return (c->capabilities & AV_CODEC_CAP_HARDWARE) != 0;
+}
+
+std::vector<Candidate> encoderCandidates(const std::string& codecIn, const std::string& encoder, const std::string& hardware, AVMediaType type) {
+  std::vector<Candidate> out;
+  if (!encoder.empty()) {
+    const AVCodec* c = avcodec_find_encoder_by_name(encoder.c_str());
+    if (!c || c->type != type) throw Error(Code::Unsupported, "this build has no encoder named '" + encoder + "'");
+    out.push_back({c, isHardwareEncoder(c)});
+    return out;
+  }
+  for (const char* h : {"prefer", "never"}) {
+    std::string mode = hardware == "prefer" ? (std::string(h) == "prefer" ? "require" : "never") : hardware;
+    const AVCodec* c = findEncoder(codecIn, mode, type);
+    if (c && std::none_of(out.begin(), out.end(), [&](const Candidate& x) { return x.codec == c; }))
+      out.push_back({c, isHardwareEncoder(c)});
+    if (hardware != "prefer") break;
+  }
+  if (out.empty()) {
+    // findEncoder with "prefer" covers codecs it has no hardware table for.
+    if (const AVCodec* c = findEncoder(codecIn, "prefer", type)) out.push_back({c, isHardwareEncoder(c)});
+  }
+  return out;
+}
+
+bool muxerTakes(const AVOutputFormat* of, AVCodecID id) {
+  return avformat_query_codec(of, id, FF_COMPLIANCE_NORMAL) == 1;
+}
+
+bool isMovFamily(const AVOutputFormat* of) {
+  std::string n = of->name;
+  return n == "mp4" || n == "mov" || n == "ipod" || n == "3gp" || n == "3g2";
+}
+
+// ---------------------------------------------------------------------------
+// The engine
+
+struct OutVideo {
+  AVStream* st = nullptr;
+  CodecPtr enc;
+  bool copy = false;
+  bool hardware = false;
+  int width = 0, height = 0;
+  AVPixelFormat pixFmt = AV_PIX_FMT_NONE;
+  AVRational frameRate{0, 1};
+  bool cfr = false;
+  int64_t lastPts = INT64_MIN;
+  int64_t frames = 0;
+  bool palette = false;
+};
+
+struct OutAudio {
+  AVStream* st = nullptr;
+  CodecPtr enc;
+  bool copy = false;
+  int sampleRate = 0;
+  AVChannelLayout layout{};
+  AVSampleFormat sampleFmt = AV_SAMPLE_FMT_NONE;
+  int frameSize = 0;              // 0: the encoder takes any size
+  AVAudioFifo* fifo = nullptr;    // samples waiting to fill an encoder frame
+  int64_t nextPts = 0;            // pts (in samples) of the next sample encoded
+  bool started = false;
+  ~OutAudio() {
+    av_channel_layout_uninit(&layout);
+    if (fifo) av_audio_fifo_free(fifo);
+  }
+};
+
+class Engine {
+ public:
+  Engine(Job& job, const std::vector<Input>& inputs, const Output& output, Options opt)
+      : job_(job), inputs_(inputs), output_(output), opt_(std::move(opt)) {}
+
+  Result run();
+
+ private:
+  Job& job_;
+  const std::vector<Input>& inputs_;
+  const Output& output_;
+  Options opt_;
+
+  std::unique_ptr<OutputFile> out_;
+  OutVideo video_;
+  OutAudio audio_;
+  std::vector<std::pair<int, AVStream*>> subtitleCopies_;  // input index → out stream
+  int64_t offsetUs_ = 0;          // where the current segment starts in the output
+  int64_t segmentEndUs_ = 0;      // furthest end written in this segment
+  double totalDuration_ = 0;
+  std::unique_ptr<ProgressMeter> meter_;
+  double lastTime_ = 0;
+  PacketPtr pkt_ = makePacket();
+
+  void planVideo(InputFile& in, int vIdx, const Segment& seg, bool multi);
+  void planAudio(InputFile& in, int aIdx, const Segment& seg, bool multi);
+  void openVideoEncoder(InputFile& in, AVStream* ist);
+  void openAudioEncoder(AVStream* ist);
+  std::string videoChain(InputFile& in, AVStream* ist, double base, const Segment& seg) const;
+  std::string audioChain(AVStream* ist, double base, const Segment& seg) const;
+  void runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const Segment& seg);
+  void encodeVideo(AVFrame* frame);
+  void encodeAudio(AVFrame* frame);
+  void queueAudio(AVFrame* frame, int64_t pts);
+  void padAudioTo(int64_t pts);
+  void sendAudio(bool flush);
+  void drainEncoder(AVCodecContext* enc, AVStream* st);
+  void write(AVPacket* pkt, AVStream* st, AVRational from);
+  void checkOutputLimit();
+};
+
+// -- planning ----------------------------------------------------------------
+
+void Engine::planVideo(InputFile& in, int vIdx, const Segment& seg, bool multi) {
+  AVStream* ist = in.fmt->streams[vIdx];
+  const AVOutputFormat* of = out_->fmt->oformat;
+  VideoOpts& v = opt_.video;
+  bool changes = v.width || v.height || v.maxWidth || v.maxHeight || v.fps || v.maxFps || !v.filter.empty() ||
+                 v.quality || v.crf || v.bitrate || !v.pixelFormat.empty() || !v.encoder.empty();
+  bool trimmed = seg.start || seg.end;
+  std::string codec = v.codec;
+  if (codec.empty() && !changes && !trimmed && !multi && muxerTakes(of, ist->codecpar->codec_id) &&
+      !(ist->disposition & AV_DISPOSITION_ATTACHED_PIC) && std::string(of->name) != "gif") {
+    codec = "copy";
+  }
+  if (codec == "copy") {
+    if (multi) throw Error(Code::InvalidArgument, "video can't be copied when joining several inputs; give a codec");
+    if (!muxerTakes(of, ist->codecpar->codec_id) && avformat_query_codec(of, ist->codecpar->codec_id, FF_COMPLIANCE_NORMAL) == 0)
+      throw Error(Code::Unsupported, std::string("the ") + of->name + " format can't hold " + avcodec_get_name(ist->codecpar->codec_id) + " video");
+    video_.copy = true;
+    video_.st = avformat_new_stream(out_->fmt, nullptr);
+    check(job_, avcodec_parameters_copy(video_.st->codecpar, ist->codecpar), Code::Internal, "copy video parameters");
+    video_.st->codecpar->codec_tag = 0;
+    if (ist->codecpar->codec_id == AV_CODEC_ID_HEVC && isMovFamily(of)) video_.st->codecpar->codec_tag = MKTAG('h', 'v', 'c', '1');
+    video_.st->time_base = ist->time_base;
+    video_.st->avg_frame_rate = ist->avg_frame_rate;
+    video_.st->sample_aspect_ratio = ist->sample_aspect_ratio;
+    video_.width = ist->codecpar->width;
+    video_.height = ist->codecpar->height;
+    return;
+  }
+  if (codec.empty()) codec = defaultsFor(of->name).video;
+  if (codec.empty()) {
+    enum AVCodecID id = av_guess_codec(of, nullptr, nullptr, nullptr, AVMEDIA_TYPE_VIDEO);
+    if (id != AV_CODEC_ID_NONE) codec = avcodec_get_name(id);
+  }
+  v.codec = codec;
+  openVideoEncoder(in, ist);
+}
+
+void Engine::planAudio(InputFile& in, int aIdx, const Segment& seg, bool multi) {
+  AVStream* ist = in.fmt->streams[aIdx];
+  const AVOutputFormat* of = out_->fmt->oformat;
+  AudioOpts& a = opt_.audio;
+  bool changes = a.bitrate || a.sampleRate || a.channels || a.volume || a.normalize || !a.filter.empty() || !a.encoder.empty();
+  bool trimmed = seg.start || seg.end;
+  std::string codec = a.codec;
+  if (codec.empty() && !changes && !trimmed && !multi && muxerTakes(of, ist->codecpar->codec_id)) {
+    // Copy what the container takes, unless the default codec differs and
+    // the input is PCM (a WAV into MP4 should become AAC, not stay PCM).
+    const AVCodecDescriptor* d = avcodec_descriptor_get(ist->codecpar->codec_id);
+    bool pcm = d && (d->props & AV_CODEC_PROP_LOSSLESS) && std::string(of->name) != "wav" && std::string(of->name) != "aiff" &&
+               std::string(of->name) != "flac" && std::string(of->name) != "matroska";
+    if (!pcm) codec = "copy";
+  }
+  if (codec == "copy") {
+    if (multi) throw Error(Code::InvalidArgument, "audio can't be copied when joining several inputs; give a codec");
+    audio_.copy = true;
+    audio_.st = avformat_new_stream(out_->fmt, nullptr);
+    check(job_, avcodec_parameters_copy(audio_.st->codecpar, ist->codecpar), Code::Internal, "copy audio parameters");
+    audio_.st->codecpar->codec_tag = 0;
+    audio_.st->time_base = ist->time_base;
+    return;
+  }
+  if (codec.empty()) codec = defaultsFor(of->name).audio;
+  if (codec.empty()) {
+    enum AVCodecID id = av_guess_codec(of, nullptr, nullptr, nullptr, AVMEDIA_TYPE_AUDIO);
+    if (id != AV_CODEC_ID_NONE) codec = avcodec_get_name(id);
+  }
+  a.codec = codec;
+  openAudioEncoder(ist);
+}
+
+int even(double v) { return std::max(2, static_cast<int>(std::lround(v / 2.0)) * 2); }
+
+// Pick an output size from the source's display size and the options.
+std::pair<int, int> targetSize(int sw, int sh, const VideoOpts& v, bool needsEven) {
+  double w = sw, h = sh;
+  auto rounder = [&](double x) { return needsEven ? even(x) : std::max(1, static_cast<int>(std::lround(x))); };
+  if (v.width && v.height && v.fit == "fill") return {rounder(*v.width), rounder(*v.height)};
+  if (v.width && v.height && (v.fit == "contain" || v.fit == "cover")) return {rounder(*v.width), rounder(*v.height)};
+  if (v.width && v.height) {
+    // inside: within the box, keep aspect
+    double s = std::min(*v.width / w, *v.height / h);
+    return {rounder(w * s), rounder(h * s)};
+  }
+  if (v.width) { h = h * *v.width / w; w = *v.width; }
+  else if (v.height) { w = w * *v.height / h; h = *v.height; }
+  double s = 1;
+  if (v.maxWidth && w > *v.maxWidth) s = std::min(s, *v.maxWidth / w);
+  if (v.maxHeight && h > *v.maxHeight) s = std::min(s, *v.maxHeight / h);
+  return {rounder(w * s), rounder(h * s)};
+}
+
+AVPixelFormat choosePixFmt(const AVCodec* codec, const AVCodecContext* encCtx, AVPixelFormat src, const std::string& wanted, bool tenBit) {
+  const void* cfg = nullptr;
+  int n = 0;
+  avcodec_get_supported_config(encCtx, codec, AV_CODEC_CONFIG_PIX_FORMAT, 0, &cfg, &n);
+  const auto* list = static_cast<const AVPixelFormat*>(cfg);
+  auto supported = [&](AVPixelFormat f) {
+    if (!list) return true;
+    for (int i = 0; i < n; i++) if (list[i] == f) return true;
+    return false;
+  };
+  if (!wanted.empty()) {
+    AVPixelFormat f = av_get_pix_fmt(wanted.c_str());
+    if (f == AV_PIX_FMT_NONE) throw Error(Code::InvalidArgument, "unknown pixelFormat '" + wanted + "'");
+    if (!supported(f)) throw Error(Code::Unsupported, std::string(codec->name) + " can't encode " + wanted);
+    return f;
+  }
+  std::string name = codec->name;
+  bool picture = name == "mjpeg" || name == "png" || name == "apng" || name == "gif" || name == "libwebp" ||
+                 name == "libwebp_anim" || name == "ffv1" || name == "rawvideo" || name.find("prores") != std::string::npos;
+  if (!picture) {
+    // Delivery codecs: 4:2:0, which every player decodes; 10-bit for HDR.
+    std::vector<AVPixelFormat> prefs = tenBit ? std::vector<AVPixelFormat>{AV_PIX_FMT_P010LE, AV_PIX_FMT_YUV420P10LE, AV_PIX_FMT_YUV420P, AV_PIX_FMT_NV12}
+                                              : std::vector<AVPixelFormat>{AV_PIX_FMT_YUV420P, AV_PIX_FMT_NV12};
+    for (auto f : prefs) if (supported(f)) return f;
+  }
+  if (name == "mjpeg" && supported(AV_PIX_FMT_YUVJ420P)) return AV_PIX_FMT_YUVJ420P;
+  if (name == "gif" && supported(AV_PIX_FMT_PAL8)) return AV_PIX_FMT_PAL8;
+  if (!list) return src;
+  int loss = 0;
+  AVPixelFormat best = avcodec_find_best_pix_fmt_of_list(list, src, 0, &loss);
+  return best == AV_PIX_FMT_NONE ? list[0] : best;
+}
+
+// A quality in 0–100 → the encoder's own scale, or a bitrate.
+void applyRateControl(AVCodecContext* c, const VideoOpts& v, AVDictionary** dict, double fps) {
+  std::string name = c->codec->name;
+  int q = std::clamp(v.quality.value_or(70), 0, 100);
+  double pixelsPerSecond = static_cast<double>(c->width) * c->height * std::max(1.0, fps);
+  bool efficient = name.find("hevc") != std::string::npos || name.find("vp9") != std::string::npos || name.find("av1") != std::string::npos;
+  double bpp = 0.01 * std::pow(2.0, q / 20.0) * (efficient ? 0.6 : 1.0);
+  int64_t estimated = static_cast<int64_t>(pixelsPerSecond * bpp);
+
+  auto setInt = [&](const char* k, int64_t val) { av_dict_set_int(dict, k, val, 0); };
+  if (v.bitrate) {
+    c->bit_rate = *v.bitrate;
+    if (name == "libvpx-vp9" || name == "libvpx") setInt("crf", 0), av_dict_set(dict, "crf", nullptr, 0);
+  } else if (name == "libx264" || name == "libx265") {
+    setInt("crf", v.crf.value_or(static_cast<int>(std::lround(51 - q * 0.4))));
+  } else if (name == "libvpx-vp9" || name == "libvpx" || name == "libaom-av1" || name == "libsvtav1") {
+    int crf = v.crf.value_or(static_cast<int>(std::lround(63 - q * 0.45)));
+    setInt("crf", std::clamp(crf, name == "libvpx" ? 4 : 0, 63));
+    if (name != "libsvtav1") c->bit_rate = 0;
+    if (name == "libvpx") c->bit_rate = estimated;  // VP8 needs a target with crf
+  } else if (name == "mjpeg") {
+    c->flags |= AV_CODEC_FLAG_QSCALE;
+    c->global_quality = FF_QP2LAMBDA * std::clamp(static_cast<int>(std::lround(31 - q * 0.29)), 2, 31);
+  } else if (name == "libwebp" || name == "libwebp_anim") {
+    av_dict_set(dict, "quality", std::to_string(q).c_str(), 0);
+  } else if (name == "gif" || name == "apng" || name == "png" || name == "ffv1" || name == "rawvideo" || name == "wrapped_avframe") {
+    // Lossless or palette: no rate control.
+  } else {
+    c->bit_rate = estimated;  // videotoolbox, mediacodec, openh264, mpeg4…
+  }
+  if (v.maxBitrate) {
+    c->rc_max_rate = *v.maxBitrate;
+    c->rc_buffer_size = static_cast<int>(*v.maxBitrate * 2);
+  }
+}
+
+void applyPreset(AVCodecContext* c, const VideoOpts& v, AVDictionary** dict, bool hardware) {
+  std::string name = c->codec->name;
+  const std::string& p = v.preset;
+  if (name == "libx264" || name == "libx265") {
+    const char* x = p == "fastest" ? "ultrafast" : p == "fast" ? "veryfast" : p == "quality" ? "slow" : p == "best" ? "veryslow" : "medium";
+    av_dict_set(dict, "preset", x, 0);
+  } else if (name == "libvpx-vp9" || name == "libvpx") {
+    bool rt = p == "fastest" || p == "fast" || p == "balanced";
+    av_dict_set(dict, "deadline", rt ? "realtime" : (p == "best" ? "best" : "good"), 0);
+    av_dict_set(dict, "cpu-used", p == "fastest" ? "8" : p == "fast" ? "7" : p == "balanced" ? "6" : p == "quality" ? "2" : "0", 0);
+    av_dict_set(dict, "row-mt", "1", 0);
+    av_dict_set(dict, "tile-columns", c->width >= 1280 ? "2" : "1", 0);
+    av_dict_set(dict, "frame-parallel", "0", 0);
+    av_dict_set(dict, "lag-in-frames", rt ? "0" : "25", 0);
+  } else if (name == "libsvtav1") {
+    av_dict_set(dict, "preset", p == "fastest" ? "12" : p == "fast" ? "10" : p == "balanced" ? "8" : p == "quality" ? "5" : "3", 0);
+  } else if (hardware && name.find("videotoolbox") != std::string::npos) {
+    if (p == "fastest" || p == "fast") av_dict_set(dict, "prio_speed", "1", 0);
+    if (p == "fastest") av_dict_set(dict, "realtime", "1", 0);
+  } else if (name == "libopenh264") {
+    av_dict_set(dict, "allow_skip_frames", "0", 0);
+  } else if (name == "libwebp" || name == "libwebp_anim") {
+    av_dict_set(dict, "compression_level", p == "fastest" ? "0" : p == "fast" ? "2" : p == "balanced" ? "4" : "6", 0);
+  }
+}
+
+void Engine::openVideoEncoder(InputFile& in, AVStream* ist) {
+  VideoOpts& v = opt_.video;
+  const AVOutputFormat* of = out_->fmt->oformat;
+  auto candidates = encoderCandidates(v.codec, v.encoder, v.hardware, AVMEDIA_TYPE_VIDEO);
+  if (candidates.empty()) {
+    if (v.hardware == "require") throw Error(Code::Unsupported, "no hardware " + v.codec + " encoder on this device");
+    throw Error(Code::Unsupported, "this build has no " + v.codec + " encoder");
+  }
+
+  int rot = v.autoRotate ? InputFile::rotation(ist) : 0;
+  AVRational sar = av_guess_sample_aspect_ratio(in.fmt, ist, nullptr);
+  int sw = ist->codecpar->width, sh = ist->codecpar->height;
+  if (sar.num > 0 && sar.den > 0 && sar.num != sar.den) sw = static_cast<int>(std::lround(sw * av_q2d(sar)));
+  if (rot == 90 || rot == 270) std::swap(sw, sh);
+  if (sw <= 0 || sh <= 0) throw Error(Code::InvalidInput, "the video has no size");
+
+  AVRational srcRate = av_guess_frame_rate(in.fmt, ist, nullptr);
+  double fps = v.fps.value_or(srcRate.num > 0 && srcRate.den > 0 ? av_q2d(srcRate) : 30.0);
+  if (v.maxFps && fps > *v.maxFps) fps = *v.maxFps;
+  if (fps <= 0 || fps > 1000) fps = 30;
+  video_.cfr = v.fps.has_value() || (v.maxFps && av_q2d(srcRate) > *v.maxFps);
+  video_.frameRate = av_d2q(fps, 1001000);
+
+  const AVPixFmtDescriptor* sd = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(ist->codecpar->format));
+  bool tenBit = sd && sd->comp[0].depth > 8 && (ist->codecpar->color_trc == AVCOL_TRC_SMPTE2084 || ist->codecpar->color_trc == AVCOL_TRC_ARIB_STD_B67);
+
+  std::string lastError;
+  for (size_t i = 0; i < candidates.size(); i++) {
+    const AVCodec* codec = candidates[i].codec;
+    CodecPtr c(avcodec_alloc_context3(codec));
+    if (!c) throw Error(Code::Internal, "out of memory");
+    AVPixelFormat pf = choosePixFmt(codec, c.get(), static_cast<AVPixelFormat>(ist->codecpar->format), v.pixelFormat,
+                                    tenBit && std::string(codec->name).find("hevc") != std::string::npos);
+    const AVPixFmtDescriptor* pd = av_pix_fmt_desc_get(pf);
+    bool needsEven = pd && (pd->log2_chroma_w > 0 || pd->log2_chroma_h > 0);
+    auto [w, h] = targetSize(sw, sh, v, needsEven);
+    if (opt_.limits.maxWidth && w > *opt_.limits.maxWidth) throw Error(Code::Limit, "the output is wider than limits.maxWidth");
+    if (opt_.limits.maxHeight && h > *opt_.limits.maxHeight) throw Error(Code::Limit, "the output is taller than limits.maxHeight");
+    c->width = w;
+    c->height = h;
+    c->pix_fmt = pf;
+    c->sample_aspect_ratio = {1, 1};
+    c->framerate = video_.frameRate;
+    std::string name = codec->name;
+    if (name == "gif") c->time_base = {1, 100};
+    else if (video_.cfr) c->time_base = av_inv_q(video_.frameRate);
+    else if (name == "mjpeg" || name == "png" || name == "libwebp") c->time_base = av_inv_q(video_.frameRate);
+    else c->time_base = {1, 90000};
+    if (name.find("mpeg4") != std::string::npos || name == "h263") c->time_base = av_inv_q(video_.frameRate);
+    c->gop_size = std::max(1, static_cast<int>(std::lround(fps * v.keyframeInterval)));
+    c->thread_count = job_.threads;
+    // Keep the source's colour description.
+    c->color_range = ist->codecpar->color_range;
+    c->color_primaries = ist->codecpar->color_primaries;
+    c->color_trc = ist->codecpar->color_trc;
+    c->colorspace = ist->codecpar->color_space;
+    if (c->color_range == AVCOL_RANGE_UNSPECIFIED) {
+      const AVPixFmtDescriptor* cd = av_pix_fmt_desc_get(pf);
+      bool rgb = cd && (cd->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL));
+      if (!rgb) c->color_range = pf == AV_PIX_FMT_YUVJ420P ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
+    }
+    if (!tenBit && (c->color_trc == AVCOL_TRC_SMPTE2084 || c->color_trc == AVCOL_TRC_ARIB_STD_B67)) {
+      // Writing HDR as 8-bit SDR: don't label it HDR.
+      c->color_trc = AVCOL_TRC_UNSPECIFIED;
+      c->color_primaries = AVCOL_PRI_UNSPECIFIED;
+      c->colorspace = AVCOL_SPC_UNSPECIFIED;
+    }
+    if (out_->fmt->oformat->flags & AVFMT_GLOBALHEADER) c->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+
+    AVDictionary* dict = nullptr;
+    applyPreset(c.get(), v, &dict, candidates[i].hardware);
+    applyRateControl(c.get(), v, &dict, fps);
+    if (!v.profile.empty()) av_dict_set(&dict, "profile", v.profile.c_str(), 0);
+    for (auto& [k, val] : v.options.items()) av_dict_set(&dict, k.c_str(), val.is_string() ? val.get<std::string>().c_str() : val.dump().c_str(), 0);
+
+    JobScope scope(job_);
+    int ret = avcodec_open2(c.get(), codec, &dict);
+    av_dict_free(&dict);
+    if (ret < 0) {
+      lastError = std::string(codec->name) + ": " + averrString(ret);
+      job_.log(AV_LOG_WARNING, "ffb: " + lastError + (i + 1 < candidates.size() ? "; trying the next encoder" : ""));
+      if (job_.cancelled()) throw Error(Code::Aborted, "aborted");
+      continue;
+    }
+    video_.enc = std::move(c);
+    video_.hardware = candidates[i].hardware;
+    video_.width = w;
+    video_.height = h;
+    video_.pixFmt = pf;
+    video_.palette = pf == AV_PIX_FMT_PAL8;
+    video_.st = avformat_new_stream(out_->fmt, nullptr);
+    check(job_, avcodec_parameters_from_context(video_.st->codecpar, video_.enc.get()), Code::Internal, "video parameters");
+    if (video_.enc->codec_id == AV_CODEC_ID_HEVC && isMovFamily(of)) video_.st->codecpar->codec_tag = MKTAG('h', 'v', 'c', '1');
+    video_.st->time_base = video_.enc->time_base;
+    video_.st->avg_frame_rate = video_.frameRate;
+    return;
+  }
+  throw Error(Code::Unsupported, "can't open a " + v.codec + " encoder (" + lastError + ")\n" + job_.logTail());
+}
+
+void Engine::openAudioEncoder(AVStream* ist) {
+  AudioOpts& a = opt_.audio;
+  auto candidates = encoderCandidates(a.codec, a.encoder, "never", AVMEDIA_TYPE_AUDIO);
+  if (candidates.empty()) throw Error(Code::Unsupported, "this build has no " + a.codec + " encoder");
+  const AVCodec* codec = candidates[0].codec;
+  CodecPtr c(avcodec_alloc_context3(codec));
+  if (!c) throw Error(Code::Internal, "out of memory");
+
+  // Sample rate: asked for, else the source's, then the nearest the encoder takes.
+  int rate = a.sampleRate.value_or(ist->codecpar->sample_rate > 0 ? ist->codecpar->sample_rate : 48000);
+  const void* cfg = nullptr;
+  int n = 0;
+  avcodec_get_supported_config(c.get(), codec, AV_CODEC_CONFIG_SAMPLE_RATE, 0, &cfg, &n);
+  if (cfg && n > 0) {
+    const int* rates = static_cast<const int*>(cfg);
+    int best = rates[0];
+    for (int i = 0; i < n; i++)
+      if (std::abs(rates[i] - rate) < std::abs(best - rate) || (rates[i] >= rate && best < rate && std::abs(rates[i] - rate) <= std::abs(best - rate)))
+        best = rates[i];
+    bool exact = false;
+    for (int i = 0; i < n; i++) exact |= rates[i] == rate;
+    if (!exact) rate = best;
+  }
+  int channels = a.channels.value_or(ist->codecpar->ch_layout.nb_channels > 0 ? ist->codecpar->ch_layout.nb_channels : 2);
+  std::string name = codec->name;
+  if (name == "libmp3lame" || name == "libopus" || name == "opus" || name == "aac_at") channels = std::min(channels, name == "libopus" ? 8 : 2);
+  AVChannelLayout layout{};
+  if (!a.channels && ist->codecpar->ch_layout.nb_channels == channels && ist->codecpar->ch_layout.order == AV_CHANNEL_ORDER_NATIVE)
+    av_channel_layout_copy(&layout, &ist->codecpar->ch_layout);
+  else
+    av_channel_layout_default(&layout, channels);
+  // The encoder's supported layouts, if it lists them.
+  avcodec_get_supported_config(c.get(), codec, AV_CODEC_CONFIG_CHANNEL_LAYOUT, 0, &cfg, &n);
+  if (cfg && n > 0) {
+    const auto* layouts = static_cast<const AVChannelLayout*>(cfg);
+    bool ok = false;
+    for (int i = 0; i < n; i++) ok |= av_channel_layout_compare(&layouts[i], &layout) == 0;
+    if (!ok) {
+      av_channel_layout_uninit(&layout);
+      bool found = false;
+      for (int i = 0; i < n && !found; i++)
+        if (layouts[i].nb_channels == channels) { av_channel_layout_copy(&layout, &layouts[i]); found = true; }
+      if (!found) av_channel_layout_copy(&layout, &layouts[0]);
+    }
+  }
+  avcodec_get_supported_config(c.get(), codec, AV_CODEC_CONFIG_SAMPLE_FORMAT, 0, &cfg, &n);
+  AVSampleFormat sf = cfg && n > 0 ? static_cast<const AVSampleFormat*>(cfg)[0] : AV_SAMPLE_FMT_FLTP;
+  if (cfg && n > 0) {
+    // Prefer float formats when offered (no extra quantisation step).
+    const auto* fmts = static_cast<const AVSampleFormat*>(cfg);
+    for (int i = 0; i < n; i++) if (fmts[i] == AV_SAMPLE_FMT_FLTP || fmts[i] == AV_SAMPLE_FMT_FLT) { sf = fmts[i]; break; }
+  }
+
+  c->sample_rate = rate;
+  c->sample_fmt = sf;
+  av_channel_layout_copy(&c->ch_layout, &layout);
+  c->time_base = {1, rate};
+  c->thread_count = job_.threads;
+  bool lossless = name == "flac" || name == "alac" || name.rfind("pcm_", 0) == 0 || name == "wavpack";
+  if (!lossless) {
+    int perChannel = name == "libopus" || name == "opus" ? 48000 : 64000;
+    c->bit_rate = a.bitrate.value_or(std::min<int64_t>(perChannel * std::min(channels, 2) + (channels > 2 ? 32000 * (channels - 2) : 0), 512000));
+  }
+  if (out_->fmt->oformat->flags & AVFMT_GLOBALHEADER) c->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+  if (name == "opus") c->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
+  AVDictionary* dict = nullptr;
+  for (auto& [k, val] : a.options.items()) av_dict_set(&dict, k.c_str(), val.is_string() ? val.get<std::string>().c_str() : val.dump().c_str(), 0);
+  JobScope scope(job_);
+  int ret = avcodec_open2(c.get(), codec, &dict);
+  av_dict_free(&dict);
+  av_channel_layout_uninit(&layout);
+  check(job_, ret, Code::Unsupported, std::string("can't open the ") + codec->name + " encoder");
+  audio_.enc = std::move(c);
+  audio_.sampleRate = rate;
+  av_channel_layout_copy(&audio_.layout, &audio_.enc->ch_layout);
+  audio_.sampleFmt = sf;
+  audio_.frameSize = (audio_.enc->codec->capabilities & AV_CODEC_CAP_VARIABLE_FRAME_SIZE) ? 0 : audio_.enc->frame_size;
+  audio_.fifo = av_audio_fifo_alloc(sf, audio_.enc->ch_layout.nb_channels, std::max(audio_.frameSize, 1024) * 4);
+  if (!audio_.fifo) throw Error(Code::Internal, "out of memory");
+  audio_.st = avformat_new_stream(out_->fmt, nullptr);
+  check(job_, avcodec_parameters_from_context(audio_.st->codecpar, audio_.enc.get()), Code::Internal, "audio parameters");
+  audio_.st->time_base = audio_.enc->time_base;
+}
+
+// -- filter chains -------------------------------------------------------------
+
+std::string Engine::videoChain(InputFile& in, AVStream* ist, double base, const Segment& seg) const {
+  const VideoOpts& v = opt_.video;
+  std::vector<std::string> f;
+  if (seg.start || seg.end) {
+    std::string t = "trim=";
+    t += "start=" + fmtDouble(base + seg.start.value_or(0));
+    if (seg.end) t += ":end=" + fmtDouble(base + *seg.end);
+    f.push_back(t);
+  }
+  f.push_back("setpts=PTS-" + fmtDouble(base + seg.start.value_or(0)) + "/TB");
+  int rot = v.autoRotate ? InputFile::rotation(ist) : 0;
+  if (rot) f.push_back(rotationFilter(rot));
+  if (!v.filter.empty()) f.push_back(v.filter);
+
+  // Fit into the encoder's frame.
+  int W = video_.width, H = video_.height;
+  std::string flags = ":flags=bicubic";
+  if (v.fit == "cover" && v.width && v.height) {
+    f.push_back("scale=" + std::to_string(W) + ":" + std::to_string(H) + ":force_original_aspect_ratio=increase" + flags);
+    f.push_back("crop=" + std::to_string(W) + ":" + std::to_string(H));
+  } else if (v.fit == "fill") {
+    f.push_back("scale=" + std::to_string(W) + ":" + std::to_string(H) + flags);
+  } else {
+    // inside / contain, and every later segment of a join: letterbox to W×H.
+    f.push_back("scale=" + std::to_string(W) + ":" + std::to_string(H) + ":force_original_aspect_ratio=decrease" + flags);
+    f.push_back("pad=" + std::to_string(W) + ":" + std::to_string(H) + ":(ow-iw)/2:(oh-ih)/2:color=black");
+  }
+  f.push_back("setsar=1");
+  if (video_.cfr) f.push_back("fps=" + std::to_string(video_.frameRate.num) + "/" + std::to_string(video_.frameRate.den));
+  if (video_.palette) {
+    f.push_back("split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle");
+  } else {
+    f.push_back(std::string("format=") + av_get_pix_fmt_name(video_.pixFmt));
+  }
+  (void)in;
+  std::string out;
+  for (size_t i = 0; i < f.size(); i++) out += (i ? "," : "") + f[i];
+  return out;
+}
+
+std::string Engine::audioChain(AVStream* ist, double base, const Segment& seg) const {
+  const AudioOpts& a = opt_.audio;
+  std::vector<std::string> f;
+  if (seg.start || seg.end) {
+    std::string t = "atrim=start=" + fmtDouble(base + seg.start.value_or(0));
+    if (seg.end) t += ":end=" + fmtDouble(base + *seg.end);
+    f.push_back(t);
+  }
+  f.push_back("asetpts=PTS-" + fmtDouble(base + seg.start.value_or(0)) + "/TB");
+  if (a.volume) f.push_back("volume=" + fmtDouble(*a.volume));
+  if (a.normalize) f.push_back("loudnorm=I=-16:TP=-1.5:LRA=11");
+  if (!a.filter.empty()) f.push_back(a.filter);
+  f.push_back("aresample=" + std::to_string(audio_.sampleRate));
+  char layout[128] = {0};
+  av_channel_layout_describe(&audio_.layout, layout, sizeof layout);
+  f.push_back(std::string("aformat=sample_fmts=") + av_get_sample_fmt_name(audio_.sampleFmt) +
+              ":sample_rates=" + std::to_string(audio_.sampleRate) + ":channel_layouts=" + layout);
+  (void)ist;
+  std::string out;
+  for (size_t i = 0; i < f.size(); i++) out += (i ? "," : "") + f[i];
+  return out;
+}
+
+// -- writing -------------------------------------------------------------------
+
+void Engine::write(AVPacket* pkt, AVStream* st, AVRational from) {
+  pkt->stream_index = st->index;
+  av_packet_rescale_ts(pkt, from, st->time_base);
+  double t = toSeconds(pkt->pts != AV_NOPTS_VALUE ? pkt->pts + pkt->duration : pkt->dts, st->time_base);
+  if (std::isfinite(t)) lastTime_ = std::max(lastTime_, t);
+  JobScope scope(job_);
+  int ret = av_interleaved_write_frame(out_->fmt, pkt);
+  check(job_, ret, Code::Io, "writing the output");
+  checkOutputLimit();
+  meter_->update(lastTime_, video_.frames, out_->bytesWritten());
+}
+
+void Engine::checkOutputLimit() {
+  if (opt_.limits.maxOutputBytes && out_->bytesWritten() > *opt_.limits.maxOutputBytes)
+    throw Error(Code::Limit, "the output grew past limits.maxOutputBytes");
+  if (opt_.limits.maxDuration && lastTime_ > *opt_.limits.maxDuration + 0.5)
+    throw Error(Code::Limit, "the output is longer than limits.maxDuration");
+}
+
+void Engine::drainEncoder(AVCodecContext* enc, AVStream* st) {
+  while (true) {
+    int ret = avcodec_receive_packet(enc, pkt_.get());
+    if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) return;
+    check(job_, ret, Code::Internal, "encoding");
+    write(pkt_.get(), st, enc->time_base);
+    av_packet_unref(pkt_.get());
+  }
+}
+
+void Engine::encodeVideo(AVFrame* frame) {
+  AVCodecContext* enc = video_.enc.get();
+  if (frame) {
+    frame->pict_type = AV_PICTURE_TYPE_NONE;
+    if (frame->pts <= video_.lastPts) frame->pts = video_.lastPts + 1;
+    video_.lastPts = frame->pts;
+    video_.frames++;
+  }
+  JobScope scope(job_);
+  int ret = avcodec_send_frame(enc, frame);
+  if (ret == AVERROR_EOF) return;
+  check(job_, ret, Code::Internal, "encoding video");
+  drainEncoder(enc, video_.st);
+}
+
+void Engine::encodeAudio(AVFrame* frame) {
+  AVCodecContext* enc = audio_.enc.get();
+  JobScope scope(job_);
+  int ret = avcodec_send_frame(enc, frame);
+  if (ret == AVERROR_EOF) return;
+  check(job_, ret, Code::Internal, "encoding audio");
+  drainEncoder(enc, audio_.st);
+}
+
+// Filtered samples go through a FIFO so the encoder always gets whole frames,
+// across segment boundaries too. Timestamps are a running sample count: the
+// track stays gapless, and a gap in the source becomes silence.
+void Engine::queueAudio(AVFrame* frame, int64_t pts) {
+  if (!audio_.started) {
+    audio_.nextPts = std::max<int64_t>(pts, 0);
+    audio_.started = true;
+  }
+  int64_t queuedEnd = audio_.nextPts + av_audio_fifo_size(audio_.fifo);
+  int skip = 0;
+  if (pts > queuedEnd + audio_.sampleRate / 50) {
+    padAudioTo(pts);  // > 20 ms gap
+  } else if (pts + frame->nb_samples <= queuedEnd - audio_.sampleRate / 50) {
+    return;           // entirely in the past: drop
+  } else if (pts < queuedEnd - audio_.sampleRate / 50) {
+    skip = static_cast<int>(queuedEnd - pts);  // overlaps: drop the overlap
+  }
+  int n = frame->nb_samples - skip;
+  if (n <= 0) return;
+  if (skip > 0) {
+    std::vector<uint8_t*> planes(frame->ch_layout.nb_channels > 8 ? frame->ch_layout.nb_channels : 8);
+    int bps = av_get_bytes_per_sample(static_cast<AVSampleFormat>(frame->format));
+    bool planar = av_sample_fmt_is_planar(static_cast<AVSampleFormat>(frame->format));
+    int nplanes = planar ? frame->ch_layout.nb_channels : 1;
+    int stride = planar ? bps : bps * frame->ch_layout.nb_channels;
+    for (int p = 0; p < nplanes; p++) planes[p] = frame->extended_data[p] + skip * stride;
+    av_audio_fifo_write(audio_.fifo, reinterpret_cast<void**>(planes.data()), n);
+  } else {
+    av_audio_fifo_write(audio_.fifo, reinterpret_cast<void**>(frame->extended_data), n);
+  }
+  sendAudio(false);
+}
+
+void Engine::padAudioTo(int64_t pts) {
+  int64_t queuedEnd = audio_.nextPts + av_audio_fifo_size(audio_.fifo);
+  if (!audio_.started) { audio_.nextPts = pts; audio_.started = true; return; }
+  int64_t missing = pts - queuedEnd;
+  auto silent = makeFrame();
+  while (missing > 0) {
+    int n = static_cast<int>(std::min<int64_t>(missing, 4096));
+    silent->nb_samples = n;
+    silent->format = audio_.sampleFmt;
+    silent->sample_rate = audio_.sampleRate;
+    av_channel_layout_copy(&silent->ch_layout, &audio_.layout);
+    check(job_, av_frame_get_buffer(silent.get(), 0), Code::Internal, "silence");
+    av_samples_set_silence(silent->extended_data, 0, n, silent->ch_layout.nb_channels, audio_.sampleFmt);
+    av_audio_fifo_write(audio_.fifo, reinterpret_cast<void**>(silent->extended_data), n);
+    av_frame_unref(silent.get());
+    missing -= n;
+    sendAudio(false);
+  }
+}
+
+void Engine::sendAudio(bool flush) {
+  int want = audio_.frameSize > 0 ? audio_.frameSize : 4096;
+  auto f = makeFrame();
+  while (av_audio_fifo_size(audio_.fifo) >= want || (flush && av_audio_fifo_size(audio_.fifo) > 0)) {
+    int n = std::min(want, av_audio_fifo_size(audio_.fifo));
+    f->nb_samples = n;
+    f->format = audio_.sampleFmt;
+    f->sample_rate = audio_.sampleRate;
+    av_channel_layout_copy(&f->ch_layout, &audio_.layout);
+    check(job_, av_frame_get_buffer(f.get(), 0), Code::Internal, "audio frame");
+    av_audio_fifo_read(audio_.fifo, reinterpret_cast<void**>(f->extended_data), n);
+    f->pts = audio_.nextPts;
+    audio_.nextPts += n;
+    encodeAudio(f.get());
+    av_frame_unref(f.get());
+  }
+}
+
+// -- one input -------------------------------------------------------------------
+
+void Engine::runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const Segment& seg) {
+  AVFormatContext* fmt = in.fmt;
+  double base = fmt->start_time != AV_NOPTS_VALUE ? static_cast<double>(fmt->start_time) / AV_TIME_BASE : 0;
+  double cut = base + seg.start.value_or(0);
+  std::optional<double> stop;
+  if (seg.end) stop = base + *seg.end;
+
+  // Decoders and graphs for what we encode.
+  CodecPtr vdec, adec;
+  Graph vg, ag;
+  AVStream* vst = vIdx >= 0 ? fmt->streams[vIdx] : nullptr;
+  AVStream* ast = aIdx >= 0 ? fmt->streams[aIdx] : nullptr;
+  if (vst && video_.enc) {
+    vdec = openDecoder(job_, vst);
+    std::string args = videoSourceArgs(vdec.get(), vst->time_base);
+    vg = buildGraph(job_, "buffer", args, "buffersink", videoChain(in, vst, base, seg));
+  }
+  if (ast && audio_.enc) {
+    adec = openDecoder(job_, ast);
+    std::string args = audioSourceArgs(adec.get(), ast->time_base);
+    ag = buildGraph(job_, "abuffer", args, "abuffersink", audioChain(ast, base, seg));
+  }
+  std::vector<AVStream*> subIn;
+  if (index == 0)
+    for (auto& [i, ost] : subtitleCopies_) { (void)ost; subIn.push_back(fmt->streams[i]); }
+
+  if (seg.start && *seg.start > 0) {
+    int64_t ts = static_cast<int64_t>(cut * AV_TIME_BASE);
+    JobScope scope(job_);
+    if (avformat_seek_file(fmt, -1, INT64_MIN, ts, ts, 0) < 0) {
+      // Unseekable input: decode from the start; the trim filter discards.
+      job_.log(AV_LOG_VERBOSE, "ffb: input not seekable, reading from the start");
+    }
+  }
+
+  auto frame = makeFrame();
+  auto filtered = makeFrame();
+  const int64_t offsetUs = offsetUs_;
+  bool videoDone = !vst, audioDone = !ast;
+  bool copyVideoStarted = false;
+
+  auto pullVideo = [&](bool flush) {
+    while (!vg.eof) {
+      JobScope scope(job_);
+      int ret = av_buffersink_get_frame(vg.sink, filtered.get());
+      if (ret == AVERROR(EAGAIN)) return;
+      if (ret == AVERROR_EOF) { vg.eof = true; videoDone = true; return; }
+      check(job_, ret, Code::Internal, "filtering video");
+      AVRational tb = av_buffersink_get_time_base(vg.sink);
+      int64_t pts = filtered->pts == AV_NOPTS_VALUE ? 0 : filtered->pts;
+      int64_t end = av_rescale_q(pts + std::max<int64_t>(filtered->duration, 0), tb, AV_TIME_BASE_Q) + offsetUs;
+      filtered->pts = av_rescale_q(pts, tb, video_.enc->time_base) + av_rescale_q(offsetUs, AV_TIME_BASE_Q, video_.enc->time_base);
+      filtered->duration = av_rescale_q(filtered->duration, tb, video_.enc->time_base);
+      segmentEndUs_ = std::max(segmentEndUs_, end);
+      encodeVideo(filtered.get());
+      av_frame_unref(filtered.get());
+    }
+    (void)flush;
+  };
+  auto pullAudio = [&]() {
+    while (!ag.eof) {
+      JobScope scope(job_);
+      int ret = av_buffersink_get_frame(ag.sink, filtered.get());
+      if (ret == AVERROR(EAGAIN)) return;
+      if (ret == AVERROR_EOF) { ag.eof = true; audioDone = true; return; }
+      check(job_, ret, Code::Internal, "filtering audio");
+      AVRational tb = av_buffersink_get_time_base(ag.sink);
+      int64_t pts = filtered->pts == AV_NOPTS_VALUE ? audio_.nextPts : filtered->pts;
+      AVRational etb = audio_.enc->time_base;
+      int64_t outPts = av_rescale_q(pts, tb, etb) + av_rescale_q(offsetUs, AV_TIME_BASE_Q, etb);
+      int64_t end = av_rescale_q(outPts + filtered->nb_samples, etb, AV_TIME_BASE_Q);
+      segmentEndUs_ = std::max(segmentEndUs_, end);
+      queueAudio(filtered.get(), outPts);
+      av_frame_unref(filtered.get());
+    }
+  };
+  auto decodeInto = [&](AVCodecContext* dec, AVPacket* pkt, Graph& g, bool isVideo) {
+    JobScope scope(job_);
+    int ret = avcodec_send_packet(dec, pkt);
+    if (ret < 0 && ret != AVERROR(EAGAIN) && ret != AVERROR_EOF) {
+      if (job_.cancelled()) throw Error(Code::Aborted, "aborted");
+      // A damaged packet: skip it, as ffmpeg does, rather than fail the job.
+      job_.log(AV_LOG_WARNING, std::string("ffb: skipped a damaged ") + (isVideo ? "video" : "audio") + " packet: " + averrString(ret));
+      return;
+    }
+    while (true) {
+      ret = avcodec_receive_frame(dec, frame.get());
+      if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) break;
+      if (ret < 0) {
+        job_.log(AV_LOG_WARNING, std::string("ffb: decode error: ") + averrString(ret));
+        break;
+      }
+      frame->pts = frame->best_effort_timestamp;
+      if (!g.eof) {
+        int r = av_buffersrc_add_frame_flags(g.src, frame.get(), AV_BUFFERSRC_FLAG_KEEP_REF);
+        if (r < 0 && r != AVERROR_EOF) check(job_, r, Code::Internal, "filter input");
+      }
+      av_frame_unref(frame.get());
+      if (isVideo) pullVideo(false); else pullAudio();
+    }
+  };
+
+  // Demux.
+  while (true) {
+    job_.throwIfCancelled();
+    bool encodedDone = (!vg.graph || videoDone) && (!ag.graph || audioDone);
+    bool copyDone = (!video_.copy || videoDone) && (!audio_.copy || audioDone);
+    if (encodedDone && copyDone && (vg.graph || ag.graph || video_.copy || audio_.copy)) break;
+    int ret;
+    {
+      JobScope scope(job_);
+      ret = av_read_frame(fmt, pkt_.get());
+    }
+    if (ret == AVERROR_EOF || (ret == AVERROR(EIO) && avio_feof(fmt->pb))) break;
+    if (ret < 0) {
+      if (job_.cancelled()) throw Error(Code::Aborted, "aborted");
+      if (ret == AVERROR_INVALIDDATA) { job_.log(AV_LOG_WARNING, "ffb: skipped damaged data"); continue; }
+      check(job_, ret, Code::InvalidInput, "reading the input");
+    }
+    AVPacket* pkt = pkt_.get();
+    AVStream* st = fmt->streams[pkt->stream_index];
+    if (st == vst && vdec && !videoDone) {
+      decodeInto(vdec.get(), pkt, vg, true);
+    } else if (st == ast && adec && !audioDone) {
+      decodeInto(adec.get(), pkt, ag, false);
+    } else if ((st == vst && video_.copy && !videoDone) || (st == ast && audio_.copy && !audioDone)) {
+      bool isV = st == vst;
+      double t = toSeconds(pkt->pts != AV_NOPTS_VALUE ? pkt->pts : pkt->dts, st->time_base);
+      if (stop && std::isfinite(t) && t >= *stop) {
+        (isV ? videoDone : audioDone) = true;
+      } else if (isV && !copyVideoStarted && !(pkt->flags & AV_PKT_FLAG_KEY)) {
+        // A copied video must start on a keyframe.
+      } else {
+        if (isV) { copyVideoStarted = true; video_.frames++; }
+        int64_t shift = av_rescale_q(static_cast<int64_t>(cut * AV_TIME_BASE), AV_TIME_BASE_Q, st->time_base);
+        if (pkt->pts != AV_NOPTS_VALUE) pkt->pts -= shift;
+        if (pkt->dts != AV_NOPTS_VALUE) pkt->dts -= shift;
+        double end = toSeconds((pkt->pts != AV_NOPTS_VALUE ? pkt->pts : 0) + pkt->duration, st->time_base);
+        if (std::isfinite(end)) segmentEndUs_ = std::max(segmentEndUs_, static_cast<int64_t>(end * AV_TIME_BASE) + offsetUs);
+        write(pkt, isV ? video_.st : audio_.st, st->time_base);
+      }
+    } else {
+      for (size_t i = 0; i < subtitleCopies_.size(); i++) {
+        if (subtitleCopies_[i].first == pkt->stream_index && index == 0) {
+          int64_t shift = av_rescale_q(static_cast<int64_t>(cut * AV_TIME_BASE), AV_TIME_BASE_Q, st->time_base);
+          if (pkt->pts != AV_NOPTS_VALUE) pkt->pts -= shift;
+          if (pkt->dts != AV_NOPTS_VALUE) pkt->dts -= shift;
+          if (pkt->pts == AV_NOPTS_VALUE || pkt->pts >= 0) write(pkt, subtitleCopies_[i].second, st->time_base);
+        }
+      }
+    }
+    av_packet_unref(pkt);
+  }
+
+  // Flush decoders and graphs of this segment (the encoders stay open).
+  if (vdec && !vg.eof) {
+    decodeInto(vdec.get(), nullptr, vg, true);
+    JobScope scope(job_);
+    (void)av_buffersrc_add_frame(vg.src, nullptr);
+    pullVideo(true);
+  }
+  if (adec && !ag.eof) {
+    decodeInto(adec.get(), nullptr, ag, false);
+    JobScope scope(job_);
+    (void)av_buffersrc_add_frame(ag.src, nullptr);
+    pullAudio();
+  }
+}
+
+// -- the whole job -----------------------------------------------------------------
+
+Result Engine::run() {
+  JobScope scope(job_);
+  int64_t t0 = av_gettime_relative();
+
+  // Open every input first: fail fast on a bad one, and know the total length.
+  std::vector<std::unique_ptr<InputFile>> files;
+  for (const auto& in : inputs_) files.push_back(std::make_unique<InputFile>(job_, in, true));
+  for (size_t i = 0; i < files.size(); i++) {
+    double d = files[i]->duration();
+    const Segment& s = opt_.segments[i];
+    double len = s.end ? *s.end - s.start.value_or(0) : d - s.start.value_or(0);
+    if (s.end && d > 0) len = std::min(*s.end, d) - s.start.value_or(0);
+    totalDuration_ += std::max(0.0, len);
+  }
+  if (opt_.limits.maxDuration && totalDuration_ > *opt_.limits.maxDuration + 0.5)
+    throw Error(Code::Limit, "the input is longer than limits.maxDuration (" + fmtDouble(totalDuration_) + " s)");
+
+  out_ = std::make_unique<OutputFile>(job_, output_, opt_.format.empty() ? "mp4" : opt_.format);
+  const AVOutputFormat* of = out_->fmt->oformat;
+  bool multi = files.size() > 1;
+
+  // Streams of the first input decide what the output has.
+  InputFile& first = *files[0];
+  int vIdx = opt_.video.enabled && of->video_codec != AV_CODEC_ID_NONE ? first.bestStream(AVMEDIA_TYPE_VIDEO, opt_.video.stream) : -1;
+  int aIdx = opt_.audio.enabled && of->audio_codec != AV_CODEC_ID_NONE ? first.bestStream(AVMEDIA_TYPE_AUDIO, opt_.audio.stream) : -1;
+  // An image or GIF muxer has no audio_codec; an audio-only container no video.
+  if (std::string(of->name) == "image2" || std::string(of->name) == "image2pipe") aIdx = -1;
+  if (opt_.video.stream >= 0 && vIdx < 0) throw Error(Code::NoStream, "stream " + std::to_string(opt_.video.stream) + " is not a video stream");
+  if (opt_.audio.stream >= 0 && aIdx < 0) throw Error(Code::NoStream, "stream " + std::to_string(opt_.audio.stream) + " is not an audio stream");
+  if (opt_.video.explicitlyRequested && opt_.video.enabled && vIdx < 0 && of->video_codec != AV_CODEC_ID_NONE)
+    throw Error(Code::NoStream, "the input has no video");
+  if (vIdx < 0 && aIdx < 0) throw Error(Code::NoStream, "nothing to write: the input has no video or audio this format can hold");
+
+  if (vIdx >= 0) {
+    AVStream* st = first.fmt->streams[vIdx];
+    int64_t px = static_cast<int64_t>(st->codecpar->width) * st->codecpar->height;
+    if (opt_.limits.maxPixels && px > *opt_.limits.maxPixels) throw Error(Code::Limit, "the video has more pixels than limits.maxPixels");
+    planVideo(first, vIdx, opt_.segments[0], multi);
+  }
+  if (aIdx >= 0) planAudio(first, aIdx, opt_.segments[0], multi);
+  if (opt_.subtitles && !multi) {
+    for (unsigned i = 0; i < first.fmt->nb_streams; i++) {
+      AVStream* st = first.fmt->streams[i];
+      if (st->codecpar->codec_type != AVMEDIA_TYPE_SUBTITLE || !muxerTakes(of, st->codecpar->codec_id)) continue;
+      AVStream* ost = avformat_new_stream(out_->fmt, nullptr);
+      avcodec_parameters_copy(ost->codecpar, st->codecpar);
+      ost->codecpar->codec_tag = 0;
+      ost->time_base = st->time_base;
+      av_dict_copy(&ost->metadata, st->metadata, 0);
+      subtitleCopies_.push_back({static_cast<int>(i), ost});
+    }
+  }
+
+  // Metadata.
+  if (opt_.metadataMode != "strip") av_dict_copy(&out_->fmt->metadata, first.fmt->metadata, 0);
+  for (auto& [k, val] : opt_.metadata.items())
+    av_dict_set(&out_->fmt->metadata, k.c_str(), val.is_null() ? nullptr : (val.is_string() ? val.get<std::string>() : val.dump()).c_str(), 0);
+  av_dict_set(&out_->fmt->metadata, "encoder", nullptr, 0);
+  if (vIdx >= 0 && opt_.metadataMode != "strip") {
+    if (auto* l = av_dict_get(first.fmt->streams[vIdx]->metadata, "language", nullptr, 0)) av_dict_set(&video_.st->metadata, "language", l->value, 0);
+  }
+  if (aIdx >= 0 && opt_.metadataMode != "strip") {
+    if (auto* l = av_dict_get(first.fmt->streams[aIdx]->metadata, "language", nullptr, 0)) av_dict_set(&audio_.st->metadata, "language", l->value, 0);
+  }
+
+  AVDictionary* muxOpts = nullptr;
+  if (!opt_.faststart) av_dict_set(&muxOpts, "movflags", "", 0);
+  meter_ = std::make_unique<ProgressMeter>(job_, totalDuration_);
+  out_->writeHeader(&muxOpts);
+  av_dict_free(&muxOpts);
+
+  for (size_t i = 0; i < files.size(); i++) {
+    InputFile& in = *files[i];
+    int vi = vIdx >= 0 ? in.bestStream(AVMEDIA_TYPE_VIDEO, i == 0 ? opt_.video.stream : -1) : -1;
+    int ai = aIdx >= 0 ? in.bestStream(AVMEDIA_TYPE_AUDIO, i == 0 ? opt_.audio.stream : -1) : -1;
+    segmentEndUs_ = offsetUs_;
+    runSegment(i, in, vi, ai, opt_.segments[i]);
+    if (audio_.enc && segmentEndUs_ > offsetUs_) {
+      // Keep the audio as long as the video: silence where this input had none
+      // (or less than its video).
+      padAudioTo(av_rescale_q(segmentEndUs_, AV_TIME_BASE_Q, audio_.enc->time_base));
+    }
+    offsetUs_ = std::max(segmentEndUs_, offsetUs_);
+    files[i].reset();  // release the input as soon as it's done
+  }
+  if (video_.enc) encodeVideo(nullptr);
+  if (audio_.enc) {
+    sendAudio(true);
+    encodeAudio(nullptr);
+  }
+  out_->writeTrailer();
+  meter_->update(lastTime_, video_.frames, out_->bytesWritten(), true);
+
+  double elapsed = (av_gettime_relative() - t0) / 1e6;
+  json r = json::object();
+  r["format"] = of->name;
+  r["duration"] = lastTime_;
+  r["size"] = out_->bytesWritten();
+  if (video_.st) {
+    json v = json::object();
+    v["codec"] = avcodec_get_name(video_.st->codecpar->codec_id);
+    v["encoder"] = video_.copy ? json(nullptr) : json(video_.enc->codec->name);
+    v["copied"] = video_.copy;
+    v["hardware"] = video_.hardware;
+    v["width"] = video_.st->codecpar->width;
+    v["height"] = video_.st->codecpar->height;
+    v["pixelFormat"] = video_.copy ? json(pixFmtName(video_.st->codecpar->format)) : json(pixFmtName(video_.pixFmt));
+    v["frameRate"] = video_.frameRate.num > 0 ? json(av_q2d(video_.frameRate)) : json(nullptr);
+    v["frames"] = video_.frames;
+    r["video"] = v;
+  } else {
+    r["video"] = nullptr;
+  }
+  if (audio_.st) {
+    json a = json::object();
+    a["codec"] = avcodec_get_name(audio_.st->codecpar->codec_id);
+    a["encoder"] = audio_.copy ? json(nullptr) : json(audio_.enc->codec->name);
+    a["copied"] = audio_.copy;
+    a["sampleRate"] = audio_.st->codecpar->sample_rate;
+    a["channels"] = audio_.st->codecpar->ch_layout.nb_channels;
+    a["bitRate"] = audio_.st->codecpar->bit_rate > 0 ? json(audio_.st->codecpar->bit_rate) : json(nullptr);
+    r["audio"] = a;
+  } else {
+    r["audio"] = nullptr;
+  }
+  r["elapsed"] = elapsed;
+  r["speed"] = elapsed > 0 ? lastTime_ / elapsed : 0;
+  Result res;
+  if (out_->inMemory()) res.bytes = out_->take();
+  res.json = r.dump();
+  return res;
+}
+
+}  // namespace
+
+Result transcode(Job& job, const std::vector<Input>& inputs, const Output& output, const std::string& options) {
+  if (inputs.empty()) throw Error(Code::InvalidArgument, "transcode needs at least one input");
+  json o = parseOptions(options);
+  Engine engine(job, inputs, output, parse(o, inputs.size()));
+  return engine.run();
+}
+
+}  // namespace ffb

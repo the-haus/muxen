@@ -1,0 +1,36 @@
+{
+  "name": "@ffmpeg-bindings/node",
+  "version": "0.1.0",
+  "description": "FFmpeg for Node.js: probe, transcode, thumbnails, waveforms and frames, in-process and multi-threaded, with hardware encoders. Prebuilt; no ffmpeg binary needed.",
+  "license": "LGPL-2.1-or-later",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "src", "README.md"],
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build:native": "cmake-js build --CDCMAKE_BUILD_TYPE=Release --CDCMAKE_MAKE_PROGRAM=$npm_config_local_prefix/.tools/py/bin/ninja -G Ninja",
+    "build": "tsup src/index.ts --format esm,cjs --sourcemap --clean --external ./build/Release/ffb_node.node && tsc -p tsconfig.json --emitDeclarationOnly",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ffmpeg-bindings/shared": "workspace:*"
+  },
+  "optionalDependencies": {},
+  "devDependencies": {
+    "cmake-js": "^8.0.0",
+    "node-addon-api": "^8.9.2"
+  },
+  "keywords": ["ffmpeg", "video", "audio", "transcode", "thumbnail", "waveform", "probe", "ffprobe", "media", "n-api", "videotoolbox", "hardware-encoding"],
+  "repository": { "type": "git", "url": "git+https://github.com/the-haus/ffmpeg-bindings.git", "directory": "packages/node" }
+}

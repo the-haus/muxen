@@ -1,0 +1,26 @@
+{
+  "name": "@ffmpeg-bindings/shared",
+  "version": "0.1.0",
+  "description": "The TypeScript API, types and errors every ffmpeg-bindings engine shares.",
+  "license": "LGPL-2.1-or-later",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "src"],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsup src/index.ts --format esm,cjs --sourcemap --clean && tsc -p tsconfig.json --emitDeclarationOnly",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "repository": { "type": "git", "url": "git+https://github.com/the-haus/ffmpeg-bindings.git", "directory": "packages/shared" }
+}

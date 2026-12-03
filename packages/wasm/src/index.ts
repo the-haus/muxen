@@ -61,9 +61,19 @@ export interface WasmConfig {
 
 const config: Required<Pick<WasmConfig, "maxWorkers">> & WasmConfig = { maxWorkers: 2 };
 
-/** Change where and how the engine runs. Call before the first job. */
+/**
+ * Change where and how the engine runs. Best before the first job; after it,
+ * workers already started are retired (once idle) when the build, the module's
+ * location or the worker changes, and the pool's size applies at once.
+ */
 export function configure(c: WasmConfig): void {
+  const respawn = (["threads", "wasmBase", "worker"] as const).some((k) => k in c && c[k] !== config[k]);
   Object.assign(config, c);
+  if (respawn) {
+    if (shared) { shared.retire(); shared = undefined; }
+    for (const h of pool.splice(0)) h.retire();
+  }
+  pump();
 }
 
 const isNode = typeof process !== "undefined" && !!(process as { versions?: { node?: string } }).versions?.node && typeof window === "undefined";
@@ -98,24 +108,36 @@ class Host {
   private pending = new Map<number, Pending>();
   busy = 0;
   dead = false;
+  private starting = true;
+  /** Replaced (configure()): stops once nothing runs on it. */
+  retired = false;
 
   constructor(readonly variant: "mt" | "st") {
     this.worker = Host.spawn();
     this.ready = new Promise((resolve, reject) => {
       const onMessage = (m: FromWorker) => {
         if (m.t === "ready") resolve();
+        else if (m.t === "fatal") { reject(new InternalError(`the FFmpeg worker crashed: ${m.message}`)); this.dispatch(m); }
         else if (m.t === "error" && m.id === -1) reject(makeError(m.code, m.message));
         else this.dispatch(m);
       };
       listen(this.worker, onMessage, (e) => {
-        this.dead = true;
         const err = new InternalError(`the FFmpeg worker failed: ${e}`);
         reject(err);
-        for (const p of this.pending.values()) p.reject(err);
-        this.pending.clear();
+        this.kill(err);
       });
     });
+    // Whoever needs the host awaits this; a host nobody awaited must not leave an unhandled rejection.
+    this.ready.catch(() => {}).finally(() => { this.starting = false; this.hold(); });
+    // Listening for messages refs a Node worker again: only starting up and pending requests may hold the process.
+    this.hold();
     this.send({ t: "init", variant, ...(config.wasmBase ? { base: config.wasmBase } : {}) });
+  }
+
+  /** Stops now if idle, else when its last job ends. */
+  retire() {
+    this.retired = true;
+    if (this.busy === 0 && this.pending.size === 0) this.kill(new AbortError("terminated"));
   }
 
   private static spawn(): Worker {
@@ -144,14 +166,16 @@ class Host {
   }
 
   /** Under Node, the worker keeps the process alive only while it has work. */
-  private hold() {
+  hold() {
     const w = this.worker as unknown as { ref?: () => void; unref?: () => void };
-    if (this.pending.size > 0) w.ref?.();
+    if (this.dead) return;
+    if (this.starting || this.pending.size > 0) w.ref?.();
     else w.unref?.();
   }
 
   private dispatch(m: FromWorker) {
     if (m.t === "ready") return;
+    if (m.t === "fatal") return void this.kill(new InternalError(`the FFmpeg worker crashed: ${m.message}`));
     const p = this.pending.get(m.id);
     if (!p) return;
     switch (m.t) {
@@ -165,10 +189,16 @@ class Host {
 
   /** Rejects everything in flight and stops the worker. */
   kill(reason: Error) {
+    if (this.dead) return;
     this.dead = true;
-    for (const p of this.pending.values()) p.reject(reason);
+    const pending = [...this.pending.values()];
     this.pending.clear();
-    this.worker.terminate();
+    for (const p of pending) p.reject(reason);
+    void Promise.resolve(this.worker.terminate()).catch(() => {});
+    // Its slot is free again: a queued job gets a fresh worker.
+    if (this.variant === "st") { const i = pool.indexOf(this); if (i >= 0) pool.splice(i, 1); }
+    if (shared === this) shared = undefined;
+    queueMicrotask(pump);
   }
 }
 
@@ -176,6 +206,8 @@ function listen(w: Worker, onMessage: (m: FromWorker) => void, onError: (e: stri
   if ("on" in w && typeof (w as any).on === "function") {
     (w as any).on("message", onMessage);
     (w as any).on("error", (e: Error) => onError(e.message));
+    // Out of memory and other deaths without an "error" first.
+    (w as any).on("exit", (code: number) => onError(`exited (${code})`));
   } else {
     w.onmessage = (e: MessageEvent<FromWorker>) => onMessage(e.data);
     w.onerror = (e) => onError(e.message);
@@ -195,71 +227,110 @@ function nodeWorker(url: URL): unknown {
 let shared: Host | undefined;
 /** The single-threaded build: a pool, one job per worker. */
 const pool: Host[] = [];
-const queue: Array<(h: Host) => void> = [];
+interface Waiter {
+  grant(h: Host): void;
+  fail(e: Error): void;
+}
+/** Jobs waiting for a single-threaded worker, oldest first. */
+const queue: Waiter[] = [];
 
-async function acquire(): Promise<Host> {
+/** A host for one job (or reader); give it back with release(). Abortable while queued. */
+async function acquire(signal?: AbortSignal): Promise<Host> {
+  if (signal?.aborted) throw new AbortError();
+  let h: Host;
   if (threaded()) {
     if (!shared || shared.dead) shared = new Host("mt");
-    await shared.ready;
-    return shared;
-  }
-  const idle = pool.find((h) => !h.dead && h.busy === 0);
-  if (idle) {
-    idle.busy++;
-    await idle.ready;
-    return idle;
-  }
-  for (let i = pool.length - 1; i >= 0; i--) if (pool[i]!.dead) pool.splice(i, 1);
-  if (pool.length < config.maxWorkers) {
-    const h = new Host("st");
+    h = shared;
     h.busy++;
-    pool.push(h);
-    await h.ready;
-    return h;
+  } else {
+    h = await new Promise<Host>((resolve, reject) => {
+      const w: Waiter = {
+        grant: (host) => { signal?.removeEventListener("abort", onAbort); resolve(host); },
+        fail: (e) => { signal?.removeEventListener("abort", onAbort); reject(e); },
+      };
+      const onAbort = () => {
+        const i = queue.indexOf(w);
+        if (i >= 0) queue.splice(i, 1);
+        reject(new AbortError());
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      queue.push(w);
+      pump();
+    });
   }
-  return new Promise((resolve) => queue.push((h) => { h.busy++; resolve(h); }));
+  try {
+    await h.ready;
+  } catch (e) {
+    release(h);
+    throw e;
+  }
+  if (signal?.aborted) {
+    release(h);
+    throw new AbortError();
+  }
+  return h;
+}
+
+/** Hands free single-threaded workers (or new ones, up to maxWorkers) to queued jobs. */
+function pump() {
+  while (queue.length > 0) {
+    for (let i = pool.length - 1; i >= 0; i--) if (pool[i]!.dead) pool.splice(i, 1);
+    let h = pool.find((x) => x.busy === 0 && !x.dead);
+    if (!h) {
+      if (pool.length >= Math.max(1, config.maxWorkers)) return;
+      h = new Host("st");
+      pool.push(h);
+    }
+    h.busy++;
+    queue.shift()!.grant(h);
+  }
 }
 
 function release(h: Host) {
-  if (h.variant === "mt") return;
   h.busy = Math.max(0, h.busy - 1);
-  if (h.dead) {
-    const i = pool.indexOf(h);
-    if (i >= 0) pool.splice(i, 1);
-  }
-  const next = queue.shift();
-  if (next) {
-    if (h.dead) acquire().then(next as any); // a fresh worker replaces the killed one
-    else next(h);
-  }
+  if (h.retired && h.busy === 0) h.kill(new AbortError("terminated"));
+  if (h.variant === "st") pump();
 }
 
 // ---------------------------------------------------------------------------
 // Inputs and outputs
 
-async function toWorkerInput(i: NativeInput): Promise<WorkerInput> {
+/** Rejects with an AbortError as soon as `signal` aborts. */
+function abortable<T>(p: Promise<T>, signal: AbortSignal | undefined, onAbort?: () => void): Promise<T> {
+  if (!signal) return p;
+  if (signal.aborted) { onAbort?.(); return Promise.reject(new AbortError()); }
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => { onAbort?.(); reject(new AbortError()); };
+    signal.addEventListener("abort", abort, { once: true });
+    p.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
+async function toWorkerInput(i: NativeInput, signal?: AbortSignal): Promise<WorkerInput> {
   const fmt = i.format ? { format: i.format } : {};
   switch (i.kind) {
     case "native": return i.value as WorkerInput;
     case "bytes": return { kind: "bytes", data: i.data.slice(), ...fmt };
     case "url": {
       if (/^https?:/i.test(i.url) && !isNode) {
-        const size = await httpSize(i.url);
+        const size = await httpSize(i.url, signal);
         if (size > 0) return { kind: "http", url: i.url, size, ...fmt };
       }
-      const res = await fetch(i.url);
+      const res = await fetch(i.url, signal ? { signal } : {});
       if (!res.ok) throw makeError("IO", `HTTP ${res.status} for ${i.url}`);
       return blobInput(await res.blob(), i.format);
     }
     case "random": {
       // Read through in 8 MiB parts into a Blob (which the browser may keep on disk).
       const parts: Uint8Array[] = [];
-      for (let o = 0; o < i.size; o += 8 << 20) parts.push((await i.read(o, Math.min(8 << 20, i.size - o))).slice());
+      for (let o = 0; o < i.size; o += 8 << 20) parts.push((await abortable(Promise.resolve(i.read(o, Math.min(8 << 20, i.size - o))), signal)).slice());
       return blobInput(new Blob(parts as BlobPart[]), i.format);
     }
     case "stream": {
+      // Read whole before the job starts: an abort meanwhile cancels the stream.
       const parts: Uint8Array[] = [];
-      for (let c = await i.read(); c; c = await i.read()) parts.push(c.slice());
+      const next = () => abortable(i.read(), signal, () => i.cancel?.());
+      for (let c = await next(); c; c = await next()) parts.push(c.slice());
       return blobInput(new Blob(parts as BlobPart[]), i.format);
     }
   }
@@ -272,13 +343,14 @@ async function blobInput(blob: Blob, format?: string): Promise<WorkerInput> {
   return { kind: "blob", blob, ...fmt };
 }
 
-async function httpSize(url: string): Promise<number> {
+async function httpSize(url: string, signal?: AbortSignal): Promise<number> {
   try {
-    const r = await fetch(url, { headers: { Range: "bytes=0-0" } });
+    const r = await fetch(url, { headers: { Range: "bytes=0-0" }, ...(signal ? { signal } : {}) });
     await r.body?.cancel().catch(() => {});
     const cr = r.headers.get("content-range");
     if (r.status === 206 && cr) return Number(cr.split("/")[1]) || -1;
-  } catch {
+  } catch (e) {
+    if (signal?.aborted) throw e;
     // CORS or network: fall back to a plain download.
   }
   return -1;
@@ -333,8 +405,9 @@ const engine: Engine = {
   },
 
   async run(task, inputs, output, options, job) {
-    if (job.signal?.aborted) throw new AbortError();
-    const winputs = await Promise.all(inputs.map(toWorkerInput));
+    const signal = job.signal;
+    if (signal?.aborted) throw new AbortError();
+    const winputs = await Promise.all(inputs.map((i) => toWorkerInput(i, signal)));
     let wout: WorkerOutput | null = null;
     let sink: Extract<NativeOutput, { kind: "sink" }> | undefined;
     if (output) {
@@ -344,14 +417,17 @@ const engine: Engine = {
       else if (output.kind === "sink") { wout = { kind: "chunks", ...fmt }; sink = output; }
       else throw makeError("INVALID_ARGUMENT", "unsupported output in the browser");
     }
-    const host = await acquire();
+    const host = await acquire(signal);
     const id = nextId++;
-    let writes = Promise.resolve();
-    const onAbort = () => {
+    const stop = (reason: Error) => {
       if (host.variant === "mt") host.send({ t: "cancel", id });
-      else host.kill(new AbortError()); // a blocked single-threaded worker can only be stopped
+      else host.kill(reason); // a blocked single-threaded worker can only be stopped
     };
-    job.signal?.addEventListener("abort", onAbort, { once: true });
+    // Chunks are written in order; the first failure stops the job at once.
+    let writes = Promise.resolve();
+    let writeError: { e: unknown } | undefined;
+    const onAbort = () => stop(new AbortError());
+    signal?.addEventListener("abort", onAbort, { once: true });
     try {
       const transfer = winputs.flatMap((i) => (i.kind === "bytes" ? [i.data.buffer as ArrayBuffer] : []));
       const done = await host.request(
@@ -359,31 +435,41 @@ const engine: Engine = {
         {
           ...(job.onProgress ? { onProgress: job.onProgress } : {}),
           ...(job.onLog ? { onLog: (l: string, m: string) => job.onLog!(l as any, m) } : {}),
-          ...(sink ? { onChunk: (d: Uint8Array) => { writes = writes.then(() => sink!.write(d)); } } : {}),
+          ...(sink ? {
+            onChunk: (d: Uint8Array) => {
+              if (writeError) return;
+              writes = writes.then(() => sink!.write(d)).catch((e) => {
+                if (!writeError) { writeError = { e }; stop(makeError("IO", "writing the output failed")); }
+              });
+            },
+          } : {}),
         },
         transfer,
       );
       await writes;
+      if (writeError) throw writeError.e;
       return { json: done.json, ...(done.data ? { data: done.data } : {}) };
     } catch (e) {
-      if (job.signal?.aborted) throw new AbortError();
+      if (signal?.aborted) throw new AbortError();
+      await writes;
+      if (writeError) throw writeError.e;
       throw e;
     } finally {
-      job.signal?.removeEventListener("abort", onAbort);
+      signal?.removeEventListener("abort", onAbort);
       release(host);
     }
   },
 
   async open(kind, input, options, job) {
-    const host = await acquire();
+    const winput = await toWorkerInput(input, job.signal);
+    const host = await acquire(job.signal);
     const id = nextId++;
-    const winput = await toWorkerInput(input);
     let closed = false;
     const close = async () => {
       if (closed) return;
       closed = true;
       job.signal?.removeEventListener("abort", onAbort);
-      if (!host.dead) await host.request({ t: "close", id }, {}).catch(() => {});
+      if (!host.dead) await host.request({ t: "close", id: nextId++, reader: id }, {}).catch(() => {});
       release(host);
     };
     const onAbort = () => { void close(); };
@@ -393,6 +479,7 @@ const engine: Engine = {
       info = (await host.request({ t: "open", id, kind, input: winput, options, job: workerJob(job) }, {}, winput.kind === "bytes" ? [winput.data.buffer as ArrayBuffer] : [])).json;
     } catch (e) {
       await close();
+      if (job.signal?.aborted) throw new AbortError();
       throw e;
     }
     // One request in flight at a time: the native reader is sequential.
@@ -403,7 +490,7 @@ const engine: Engine = {
         const p = chain.then(async () => {
           if (job.signal?.aborted) throw new AbortError();
           if (closed) return null;
-          const r = await host.request({ t: "next", id }, {});
+          const r = await host.request({ t: "next", id: nextId++, reader: id }, {});
           if (r.json === "null") return null;
           const meta = JSON.parse(r.json) as Omit<NativeFrame, "data">;
           return { ...meta, data: r.data ?? new Uint8Array() } as NativeFrame;
@@ -466,12 +553,13 @@ export async function preload(): Promise<void> {
   release(await acquire());
 }
 
-/** Stops every worker. The next job starts a fresh one. */
+/** Stops every worker; jobs running or waiting reject with an AbortError. The next job starts a fresh one. */
 export function terminate(): void {
-  shared?.kill(new AbortError("terminated"));
+  const reason = new AbortError("terminated");
+  for (const w of queue.splice(0)) w.fail(reason);
+  shared?.kill(reason);
   shared = undefined;
-  for (const h of pool) h.kill(new AbortError("terminated"));
-  pool.length = 0;
+  for (const h of pool.splice(0)) h.kill(reason);
 }
 
 export default api;

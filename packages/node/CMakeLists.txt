@@ -14,7 +14,10 @@ execute_process(COMMAND node -p "require('node-addon-api').include_dir"
 add_library(${PROJECT_NAME} SHARED native/addon.cpp ${CMAKE_JS_SRC})
 set_target_properties(${PROJECT_NAME} PROPERTIES PREFIX "" SUFFIX ".node")
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_JS_INC} ${NODE_ADDON_API_DIR})
-target_compile_definitions(${PROJECT_NAME} PRIVATE NAPI_VERSION=8 NAPI_CPP_EXCEPTIONS NODE_ADDON_API_ENABLE_TYPE_CHECK_ON_AS)
+target_compile_definitions(${PROJECT_NAME} PRIVATE NAPI_VERSION=8 NAPI_CPP_EXCEPTIONS NODE_ADDON_API_ENABLE_TYPE_CHECK_ON_AS
+  # A callback that runs while a worker_thread is being terminated cannot throw
+  # into JS: drop the error instead of aborting the process.
+  NODE_API_SWALLOW_UNTHROWABLE_EXCEPTIONS)
 target_link_libraries(${PROJECT_NAME} PRIVATE ffb_core ${CMAKE_JS_LIB})
 if(APPLE)
   # Keep the exported surface to the module's init; strip local symbols.

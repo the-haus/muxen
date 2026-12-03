@@ -73,8 +73,11 @@ export interface Engine {
   open(kind: "frames" | "samples", input: NativeInput, options: string, job: NativeJob): Promise<NativeReader>;
   /** JSON of the core's capabilities (without `engine`). */
   capabilities(): Promise<string>;
-  /** Engine-specific inputs (paths, platform file types); null to use the shared rules. */
-  input?(source: InputSource): Promise<NativeInput | null> | NativeInput | null;
+  /**
+   * Engine-specific inputs (paths, platform file types); null to use the shared rules.
+   * `signal` is the job's: anything slow here (an HTTP probe) must stop when it aborts.
+   */
+  input?(source: InputSource, signal?: AbortSignal): Promise<NativeInput | null> | NativeInput | null;
   /** Engine-specific outputs (paths, Node streams); null to use the shared rules. */
   output?(target: OutputTarget, format: string | undefined): Promise<PreparedOutput | null> | PreparedOutput | null;
   /** Extra capability fields (threads, WebCodecs). */

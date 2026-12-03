@@ -318,7 +318,14 @@ int main(int argc, char** argv) {
     while (auto f = s->next()) {
       if (f->data.size() != static_cast<size_t>(f->width * f->height * 3 / 2)) throw std::runtime_error("frame size");
       if (n == 0 && !f->keyframe) throw std::runtime_error("the first frame isn't a keyframe");
-      bool groups = (reorder == 2 && n > 0) || (reorder == 3 && n >= 40);
+      bool groups = (reorder == 2 && n > 0) || (reorder == 3 && n >= 40) || (reorder == 4 && n > 0 && n < 30);
+      bool deeper = reorder == 4 && n >= 30;  // then four at a time, d b a c: two deep
+      if (deeper && !f->keyframe) {
+        held.push_back({f->timestamp, false});
+        if (held.size() == 4) { send(held[3].first, false); send(held[1].first, false); send(held[0].first, false); send(held[2].first, false); held.clear(); }
+        if (++n >= abandonAfter) return n;
+        continue;
+      }
       if (reorder == 1 && (n == 1 || n == 2)) {
         held.push_back({f->timestamp, f->keyframe});
         if (n == 2) { send(held[1].first, false); send(held[0].first, false); held.clear(); }
@@ -360,6 +367,7 @@ int main(int argc, char** argv) {
   expect("session: B-frames throughout (MP4)", Expect::Ok, [&] { session({mem(mp4)}, R"({"video":{"codec":"h264","hardware":"prefer","maxSize":160}})", SIZE_MAX, 2); });
   expect("session: B-frames throughout (Matroska)", Expect::Ok, [&] { session({mem(mp4)}, R"({"format":"matroska","video":{"codec":"h264","hardware":"prefer","maxSize":160}})", SIZE_MAX, 2); });
   expect("session: B-frames, a short clip", Expect::Ok, [&] { session({mem(mp4)}, R"({"video":{"codec":"h264","hardware":"prefer","maxSize":160},"end":0.3})", SIZE_MAX, 2); });
+  expect("session: B-frames that reorder deeper later", Expect::Ok, [&] { session({mem(mp4)}, R"({"video":{"codec":"h264","hardware":"prefer","maxSize":160}})", SIZE_MAX, 4); });
   expect("session: reordering that starts late", Expect::Error, [&] { session({mem(mp4)}, R"({"video":{"codec":"h264","hardware":"prefer","maxSize":160}})", SIZE_MAX, 3); }, "UNSUPPORTED");
   expect("session: a packet for no frame", Expect::Error, [&] {
     ffb::Job j;

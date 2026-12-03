@@ -602,6 +602,7 @@ class Engine {
   int externalDepth_ = -1;              // K; -1 while measuring
   int64_t externalCount_ = 0;           // packets given a dts
   int64_t externalFirstPts_ = 0;
+  std::vector<int64_t> externalSeen_;  // the first presentation times, in decode order (for errors)
   void externalWrite(PacketPtr pkt);
   int64_t externalBitrate_ = 0;
   std::string externalName_ = "external";
@@ -1971,6 +1972,9 @@ void Engine::externalDrain() {
     auto rank = std::lower_bound(sorted.begin(), sorted.end(), externalHeld_[i]->pts) - sorted.begin();
     depth = std::max(depth, static_cast<int>(static_cast<int64_t>(i) - rank));
   }
+  // Seen reordering at all: allow for more later (a B-pyramid that deepens).
+  // A larger K is always safe: earlier decode times, still in order.
+  if (depth > 0) depth = std::max(depth, 4);
   externalDepth_ = depth;
   if (depth > 0) job_.log(AV_LOG_VERBOSE, "[muxen] the external encoder reorders frames (depth " + std::to_string(depth) + ")");
   if (!externalHeld_.empty()) externalFirstPts_ = sorted.front();
@@ -1991,9 +1995,14 @@ void Engine::externalWrite(PacketPtr pkt) {
       externalPts_.erase(externalPts_.begin());
     }
   }
-  if (pkt->dts <= externalLastDts_ || pkt->dts > pkt->pts)
+  if (externalSeen_.size() < 48) externalSeen_.push_back(pkt->pts);
+  if (pkt->dts <= externalLastDts_ || pkt->dts > pkt->pts) {
+    std::string seen;
+    for (int64_t p : externalSeen_) seen += (seen.empty() ? "" : " ") + std::to_string(p);
     throw Error(Code::Unsupported, "the external encoder reorders frames further than its first " +
-                                       std::to_string(kExternalWindow) + " showed (B-frames)");
+                                       std::to_string(kExternalWindow) + " showed (B-frames; depth " + std::to_string(externalDepth_) +
+                                       ", presentation times in decode order: " + seen + ")");
+  }
   externalLastDts_ = pkt->dts;
   write(pkt.get(), video_.st, video_.enc->time_base);
 }

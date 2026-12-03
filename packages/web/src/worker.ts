@@ -351,7 +351,16 @@ async function transcodeWithWebCodecs(
     return { ok: true, json: r.json, ...(r.data ? { data: r.data } : {}), code: "" };
   } catch (e) {
     const err = e as Error & { code?: string };
-    return { ok: false, json: err.message, code: err.code ?? (err.name === "AbortError" ? "ABORTED" : "INTERNAL") };
+    const code = err.code ?? (err.name === "AbortError" ? "ABORTED" : "INTERNAL");
+    // An encoder that starts reordering frames (B-frames) only after the
+    // packets the core measured (Firefox's on Linux can): with "prefer", the
+    // WebAssembly encoder makes the file instead, when nothing has left yet
+    // (memory and OPFS outputs start over; streamed chunks can't be taken back).
+    if (code === "UNSUPPORTED" && /reorders frames/.test(err.message) && m.job.webcodecs === "prefer" && m.output?.kind !== "chunks") {
+      log(m, "info", `[muxen] ${err.message}: the WebAssembly encoder makes it instead`);
+      return null;
+    }
+    return { ok: false, json: err.message, code };
   } finally {
     try { encoder?.close(); } catch { /* closed already */ }
     jobOf.delete(sid);

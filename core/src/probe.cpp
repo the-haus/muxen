@@ -147,9 +147,12 @@ Result probe(Job& job, const Input& input, const std::string& options) {
     // Ogg keeps its comments (title, artist…) on each stream: the main one's are the file's.
     int main = in.bestStream(AVMEDIA_TYPE_AUDIO);
     if (main < 0) main = in.bestStream(AVMEDIA_TYPE_VIDEO);
-    if (main >= 0)
-      for (auto& [k, v] : tags(fmt->streams[main]->metadata).items())
+    if (main >= 0) {
+      // Bound to a name: a range-for over a temporary's items() reads freed memory.
+      json streamTags = tags(fmt->streams[main]->metadata);
+      for (auto& [k, v] : streamTags.items())
         if (!format["tags"].contains(k)) format["tags"][k] = v;
+    }
   }
 
   json streams = json::array();

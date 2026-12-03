@@ -175,6 +175,13 @@ int main(int argc, char** argv) {
     expect("truncated frames ends", Expect::Ok, [&] { ffb::Job j; auto r = ffb::openFrames(j, mem(d), R"({"maxSize":32})"); drain(*r); }, nullptr, 5);
   }
   {
+    // Ogg keeps its tags on the stream; probe copied them by iterating a
+    // temporary's items(): a use-after-free that Android turned into
+    // invalid_iterator.214 (ASan: heap-use-after-free).
+    auto d = slurp("voice.opus");
+    expect("ogg stream tags probe", Expect::Ok, [&] { ffb::Job j; ffb::probe(j, mem(d), ""); });
+  }
+  {
     // Tags with invalid UTF-8: json::dump threw type_error.316.
     auto d = slurp("bad-utf8-tag.mp3");
     expect("bad-utf8-tag probe", Expect::Ok, [&] { ffb::Job j; ffb::probe(j, mem(d), ""); });

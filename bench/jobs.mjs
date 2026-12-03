@@ -24,6 +24,8 @@ export const JOBS = [
     cli: ["ffmpeg", "-v", "error", "-ss", "2", "-i", f("h264-aac.mp4"), "-frames:v", "1", "-vf", "scale=320:-2", "-f", "mjpeg", "-y", "/dev/null"] },
   { name: "remux mp4 (copy)", api: (ff) => ff.remux(f("moov-at-end.mp4"), { format: "mp4" }),
     cli: ["ffmpeg", "-v", "error", "-i", f("moov-at-end.mp4"), "-c", "copy", "-f", "mp4", "-movflags", "frag_keyframe+empty_moov", "-y", "/dev/null"] },
+  { name: "remux 30 s 1080p mp4 (copy, 29 MB)", api: (ff) => ff.remux(longClip, { format: "mp4" }),
+    cli: ["ffmpeg", "-v", "error", "-i", longClip, "-c", "copy", "-f", "mp4", "-movflags", "frag_keyframe+empty_moov", "-y", "/dev/null"] },
   { name: "transcode 720p→360p H.264 (VideoToolbox)", api: (ff) => ff.transcode(f("h264-aac.mp4"), { video: { codec: "h264", maxSize: 640, hardware: "require" }, audio: { codec: "aac" } }),
     cli: ["ffmpeg", "-v", "error", "-i", f("h264-aac.mp4"), "-vf", "scale=640:-2", "-c:v", "h264_videotoolbox", "-c:a", "aac", "-f", "mp4", "-movflags", "frag_keyframe+empty_moov", "-y", "/dev/null"], platform: "darwin" },
   { name: "transcode 720p→360p VP9 (libvpx, realtime)", api: (ff) => ff.transcode(f("h264-aac.mp4"), { format: "webm", video: { codec: "vp9", maxSize: 640, preset: "fast" }, audio: { codec: "opus" } }),

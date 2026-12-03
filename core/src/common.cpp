@@ -542,13 +542,11 @@ bool relocateMoov(std::vector<uint8_t>& mp4) {
 
   std::vector<uint8_t> box(mp4.begin() + moov.start, mp4.begin() + moov.start + moov.size);
   if (!shiftOffsets(box.data(), 0, box.size(), moov.size)) return false;
-  std::vector<uint8_t> out;
-  out.reserve(len);
-  out.insert(out.end(), mp4.begin(), mp4.begin() + firstMdat);
-  out.insert(out.end(), box.begin(), box.end());
-  out.insert(out.end(), mp4.begin() + firstMdat, mp4.begin() + moov.start);
-  out.insert(out.end(), mp4.begin() + moov.start + moov.size, mp4.end());
-  mp4.swap(out);
+  // In place: the media moves up by the moov's size, over where the moov was,
+  // and the moov goes in front of it. No second buffer the size of the file.
+  uint8_t* p = mp4.data();
+  std::memmove(p + firstMdat + moov.size, p + firstMdat, moov.start - firstMdat);
+  std::memcpy(p + firstMdat, box.data(), box.size());
   return true;
 }
 

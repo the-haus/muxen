@@ -65,12 +65,13 @@
     "@muxen/node-linux-arm64": "workspace:*",
     "@muxen/node-linux-arm64-musl": "workspace:*",
     "@muxen/node-linux-x64": "workspace:*",
-    "@muxen/node-linux-x64-musl": "workspace:*",
-    "@muxen/node-win32-arm64": "workspace:*",
-    "@muxen/node-win32-x64": "workspace:*"
+    "@muxen/node-linux-x64-musl": "workspace:*"
   },
   "devDependencies": {
     "cmake-js": "^8.0.0",
     "node-addon-api": "^8.9.2"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

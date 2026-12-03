@@ -146,12 +146,6 @@ importers:
       '@muxen/node-linux-x64-musl':
         specifier: workspace:*
         version: link:npm/linux-x64-musl
-      '@muxen/node-win32-arm64':
-        specifier: workspace:*
-        version: link:npm/win32-arm64
-      '@muxen/node-win32-x64':
-        specifier: workspace:*
-        version: link:npm/win32-x64
 
   packages/node/npm/darwin-arm64: {}
 
@@ -164,10 +158,6 @@ importers:
   packages/node/npm/linux-x64: {}
 
   packages/node/npm/linux-x64-musl: {}
-
-  packages/node/npm/win32-arm64: {}
-
-  packages/node/npm/win32-x64: {}
 
   packages/react-native:
     dependencies:

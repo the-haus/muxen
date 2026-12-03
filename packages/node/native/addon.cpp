@@ -5,7 +5,7 @@
 //
 // JS sees (see src/native.ts):
 //   run(task, inputs, output, optionsJson, job) → [Promise<{json, data?}>, cancel()]
-//   open(kind, input, optionsJson, job)        → Promise<Reader>
+//   open(kind, input, optionsJson, job)        → [Promise<Reader>, cancel()]
 //   reader.next() → Promise<Frame|null>, reader.close() → Promise<void>, reader.info
 //   capabilities() → string, version() → string
 
@@ -15,6 +15,9 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <future>
+#include <optional>
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -117,10 +120,13 @@ void copyBytes(Waiter& w, Napi::Value val) {
 }
 
 /// A JS function callable from any thread; the call's result settles a Waiter.
+/// Never holds the event loop open itself: the job's completion does that,
+/// for exactly as long as the job runs.
 class JsCall {
  public:
   JsCall(Napi::Env env, Napi::Function fn, const char* name) {
     tsfn_ = Napi::ThreadSafeFunction::New(env, fn, name, 0, 1);
+    tsfn_.Unref(env);
   }
   ~JsCall() { tsfn_.Release(); }
   /// Queues fn(...args from make) on the JS thread; false if the env is gone.
@@ -130,7 +136,8 @@ class JsCall {
       try {
         Napi::Value v = fn.Call(make(env));
         settle(env, v, w, onValue);
-      } catch (const Napi::Error&) {
+      } catch (...) {
+        // The function threw, or the env is going away: either way, no answer.
         w->fulfil([](Waiter& x) { x.failed = true; });
       }
     });
@@ -309,11 +316,55 @@ int levelNumber(const std::string& s) {
   return 24;
 }
 
+struct JobContext;
+void onEnvCleanup(void* arg);
+
 struct JobContext {
   ffb::Job job;
-  std::vector<Napi::Reference<Napi::Value>> keep;  // byte inputs, alive for the job
+  std::vector<Napi::Reference<Napi::Value>> keep;  // byte inputs, alive for the job; touched on the JS thread only
   Napi::ThreadSafeFunction progress, log;
   bool hasProgress = false, hasLog = false;
+
+  // The job's thread(s) are done with JS (every thread-safe function released).
+  std::mutex m;
+  std::condition_variable cv;
+  bool finished = false;
+  // The env cleanup hook while the job runs (JS thread only): if the env goes
+  // away first (a worker_thread terminated), the hook stops the job and waits
+  // for it, before Node frees what the job's thread still uses.
+  std::shared_ptr<JobContext>* hook = nullptr;
+  napi_env env = nullptr;
+  /// For readers: what else to stop and drain when the env goes away.
+  std::function<void()> stop;
+
+  void watch(Napi::Env e, std::shared_ptr<JobContext> self) {
+    env = e;
+    hook = new std::shared_ptr<JobContext>(std::move(self));
+    napi_add_env_cleanup_hook(env, onEnvCleanup, hook);
+  }
+  /// On the JS thread, once the job has settled normally.
+  void unwatch() {
+    if (!hook) return;
+    napi_remove_env_cleanup_hook(env, onEnvCleanup, hook);
+    auto* h = hook;
+    hook = nullptr;
+    delete h;  // may drop the last reference: nothing after this
+  }
+  /// On the job's thread, as its very last use of N-API.
+  void releaseCallbacks() {
+    if (hasProgress) progress.Release();
+    if (hasLog) log.Release();
+    hasProgress = hasLog = false;
+    {
+      std::lock_guard<std::mutex> l(m);
+      finished = true;
+    }
+    cv.notify_all();
+  }
+  void waitFinished() {
+    std::unique_lock<std::mutex> l(m);
+    cv.wait(l, [&] { return finished; });
+  }
 
   void configure(Napi::Env env, Napi::Object j) {
     job.threads = j.Has("threads") ? j.Get("threads").As<Napi::Number>().Int32Value() : 0;
@@ -321,33 +372,43 @@ struct JobContext {
     job.logLevel = j.Has("logLevel") && j.Get("logLevel").IsString() ? levelNumber(j.Get("logLevel").As<Napi::String>()) : 24;
     if (j.Has("onProgress") && j.Get("onProgress").IsFunction()) {
       progress = Napi::ThreadSafeFunction::New(env, j.Get("onProgress").As<Napi::Function>(), "ffb.progress", 0, 1);
+      progress.Unref(env);
       hasProgress = true;
       job.onProgress = [this](const ffb::Progress& p) {
         auto copy = new ffb::Progress(p);
         progress.NonBlockingCall(copy, [](Napi::Env env, Napi::Function fn, ffb::Progress* p) {
-          Napi::Object o = Napi::Object::New(env);
-          o.Set("time", p->time);
-          o.Set("duration", p->duration);
-          o.Set("ratio", p->ratio);
-          o.Set("frames", static_cast<double>(p->frames));
-          o.Set("fps", p->fps);
-          o.Set("speed", p->speed);
-          o.Set("bytes", static_cast<double>(p->bytes));
-          delete p;
-          try { fn.Call({o}); } catch (...) {}
+          std::unique_ptr<ffb::Progress> own(p);
+          try {
+            Napi::Object o = Napi::Object::New(env);
+            o.Set("time", own->time);
+            o.Set("duration", own->duration);
+            o.Set("ratio", own->ratio);
+            o.Set("frames", static_cast<double>(own->frames));
+            o.Set("fps", own->fps);
+            o.Set("speed", own->speed);
+            o.Set("bytes", static_cast<double>(own->bytes));
+            fn.Call({o});
+          } catch (...) {
+            // A throwing callback (or a dying env): progress is best effort.
+          }
         });
       };
     }
     if (j.Has("onLog") && j.Get("onLog").IsFunction()) {
       log = Napi::ThreadSafeFunction::New(env, j.Get("onLog").As<Napi::Function>(), "ffb.log", 0, 1);
+      log.Unref(env);
       hasLog = true;
       job.onLog = [this](int level, const std::string& line) {
         auto copy = new std::pair<int, std::string>(level, line);
         log.NonBlockingCall(copy, [](Napi::Env env, Napi::Function fn, std::pair<int, std::string>* l) {
-          auto lvl = Napi::String::New(env, levelName(l->first));
-          auto msg = Napi::String::New(env, l->second);
-          delete l;
-          try { fn.Call({lvl, msg}); } catch (...) {}
+          std::unique_ptr<std::pair<int, std::string>> own(l);
+          try {
+            auto lvl = Napi::String::New(env, levelName(own->first));
+            auto msg = Napi::String::New(env, own->second);
+            fn.Call({lvl, msg});
+          } catch (...) {
+            // A throwing callback (or a dying env): logging is best effort.
+          }
         });
       };
     }
@@ -397,6 +458,20 @@ struct JobContext {
   }
 };
 
+/// The env is being torn down (a worker_thread terminated, the main thread
+/// exiting) while a job runs: stop it, and wait until its thread no longer
+/// touches anything the env owns (thread-safe functions, byte inputs).
+void onEnvCleanup(void* arg) {
+  auto* hook = static_cast<std::shared_ptr<JobContext>*>(arg);
+  std::shared_ptr<JobContext> ctx = *hook;
+  ctx->hook = nullptr;
+  delete hook;
+  ctx->job.cancel();
+  if (ctx->stop) ctx->stop();
+  ctx->waitFinished();
+  ctx->keep.clear();
+}
+
 /// Settles a promise from a job thread.
 struct Completion {
   Napi::Promise::Deferred deferred;
@@ -424,8 +499,10 @@ Napi::Value Run(const Napi::CallbackInfo& info) {
     bool ok = false;
   };
   auto outcome = std::make_shared<Outcome>();
+  // The only thread-safe function that holds the event loop: alive until the job settles.
   auto done = Napi::ThreadSafeFunction::New(env, Napi::Function::New(env, [](const Napi::CallbackInfo&) {}), "ffb.done", 0, 1);
   auto settleOnJs = std::make_shared<Napi::Promise::Deferred>(deferred);
+  ctx->watch(env, ctx);
 
   std::thread([ctx, task, ins = std::move(ins), out = std::move(out), options, outcome, done, settleOnJs]() mutable {
     try {
@@ -442,20 +519,26 @@ Napi::Value Run(const Napi::CallbackInfo& info) {
     ins.clear();
     out = ffb::Output{};
     done.BlockingCall([outcome, settleOnJs, ctx](Napi::Env env, Napi::Function) {
-      if (outcome->ok) {
-        Napi::Object r = Napi::Object::New(env);
-        r.Set("json", outcome->result.json);
-        if (!outcome->result.bytes.empty()) {
-          auto* bytes = new std::vector<uint8_t>(std::move(outcome->result.bytes));
-          r.Set("data", Napi::Buffer<uint8_t>::NewOrCopy(env, bytes->data(), bytes->size(), [](Napi::Env, uint8_t*, std::vector<uint8_t>* v) { delete v; }, bytes));
+      try {
+        if (outcome->ok) {
+          Napi::Object r = Napi::Object::New(env);
+          r.Set("json", outcome->result.json);
+          if (!outcome->result.bytes.empty()) {
+            auto* bytes = new std::vector<uint8_t>(std::move(outcome->result.bytes));
+            r.Set("data", Napi::Buffer<uint8_t>::NewOrCopy(env, bytes->data(), bytes->size(), [](Napi::Env, uint8_t*, std::vector<uint8_t>* v) { delete v; }, bytes));
+          }
+          settleOnJs->Resolve(r);
+        } else {
+          settleOnJs->Reject(toJsError(env, outcome->failure.code, outcome->failure.message).Value());
         }
-        settleOnJs->Resolve(r);
-      } else {
-        settleOnJs->Reject(toJsError(env, outcome->failure.code, outcome->failure.message).Value());
+      } catch (...) {
+        // The env is going away: nobody is left to tell.
       }
       ctx->keep.clear();
+      ctx->unwatch();
     });
     done.Release();
+    ctx->releaseCallbacks();
   }).detach();
 
   std::weak_ptr<JobContext> weak = ctx;
@@ -522,10 +605,43 @@ class Serial {
 
 struct ReaderState {
   std::shared_ptr<JobContext> ctx;
-  std::unique_ptr<ffb::Reader> reader;
+  std::unique_ptr<ffb::Reader> reader;  // used on the serial thread
   std::unique_ptr<Serial> serial = std::make_unique<Serial>();
   Napi::ThreadSafeFunction done;
-  bool closed = false;
+  std::atomic<bool> closed{false};
+  std::atomic<bool> doneReleased{false};
+  /// Calls in flight (JS thread only). The loop is held open while there are
+  /// any, and only then: an idle reader never keeps a process alive.
+  int inflight = 1;  // the open
+
+  void begin(Napi::Env env) {
+    if (inflight++ == 0) done.Ref(env);
+  }
+  void end(Napi::Env env) {
+    if (--inflight == 0 && !doneReleased) done.Unref(env);
+  }
+  /// The last use of N-API from the serial thread.
+  void finish() {
+    if (!doneReleased.exchange(true)) done.Release();
+    ctx->releaseCallbacks();
+  }
+  /// The env is going away (JS thread): stop, drain the serial thread, free.
+  void stopNow() {
+    closed = true;
+    ctx->job.cancel();
+    auto drained = std::make_shared<std::promise<void>>();
+    auto f = drained->get_future();
+    serial->post([drained] { drained->set_value(); });
+    f.wait();
+    reader.reset();
+    finish();
+  }
+  ~ReaderState() {
+    serial.reset();  // joins (or detaches, when dropped on its own thread)
+    reader.reset();
+    if (!doneReleased.exchange(true)) done.Release();
+    if (ctx) ctx->releaseCallbacks();
+  }
 };
 
 Napi::Object frameToJs(Napi::Env env, ffb::Frame& f) {
@@ -557,74 +673,112 @@ Napi::Value Open(const Napi::CallbackInfo& info) {
 
   auto state = std::make_shared<ReaderState>();
   state->ctx = ctx;
+  // Held (ref'd) while the open is in flight, then only while a call is.
   state->done = Napi::ThreadSafeFunction::New(env, Napi::Function::New(env, [](const Napi::CallbackInfo&) {}), "ffb.reader", 0, 1);
-  state->done.Unref(env);  // an abandoned reader must not keep the process alive
+  std::weak_ptr<ReaderState> weakState = state;
+  ctx->stop = [weakState] {
+    if (auto st = weakState.lock()) st->stopNow();
+  };
+  ctx->watch(env, ctx);
   auto deferred = std::make_shared<Napi::Promise::Deferred>(Napi::Promise::Deferred::New(env));
   Napi::Promise promise = deferred->Promise();
 
-  state->serial->post([state, kind, in, options, deferred]() {
+  state->serial->post([state, kind, in, options, deferred]() mutable {
     auto failure = std::make_shared<Failure>();
     auto info = std::make_shared<std::string>();
     bool ok = false;
     try {
+      if (state->ctx->job.cancelled()) throw ffb::Error(ffb::Code::Aborted, "aborted");
       state->reader = kind == "frames" ? ffb::openFrames(state->ctx->job, in, options) : ffb::openSamples(state->ctx->job, in, options);
       *info = state->reader->info();
       ok = true;
     } catch (...) {
       *failure = failureOf(std::current_exception());
     }
+    in = ffb::Input{};
+    if (!ok) state->reader.reset();
     state->done.BlockingCall([state, ok, failure, info, deferred](Napi::Env env, Napi::Function) {
-      if (!ok) {
-        deferred->Reject(toJsError(env, failure->code, failure->message).Value());
-        return;
-      }
-      Napi::Object r = Napi::Object::New(env);
-      r.Set("info", *info);
-      r.Set("next", Napi::Function::New(env, [state](const Napi::CallbackInfo& ci) -> Napi::Value {
-        Napi::Env env = ci.Env();
-        auto d = std::make_shared<Napi::Promise::Deferred>(Napi::Promise::Deferred::New(env));
-        if (state->closed) {
-          d->Resolve(env.Null());
-          return d->Promise();
+      try {
+        if (!ok) {
+          state->ctx->keep.clear();
+          state->ctx->unwatch();
+          deferred->Reject(toJsError(env, failure->code, failure->message).Value());
+          return;
         }
-        state->serial->post([state, d]() {
-          auto frame = std::make_shared<std::optional<ffb::Frame>>();
-          auto failure = std::make_shared<Failure>();
-          bool ok = false;
-          try {
-            if (!state->closed) *frame = state->reader->next();
-            ok = true;
-          } catch (...) {
-            *failure = failureOf(std::current_exception());
+        state->end(env);
+        Napi::Object r = Napi::Object::New(env);
+        r.Set("info", *info);
+        r.Set("next", Napi::Function::New(env, [state](const Napi::CallbackInfo& ci) -> Napi::Value {
+          Napi::Env env = ci.Env();
+          auto d = std::make_shared<Napi::Promise::Deferred>(Napi::Promise::Deferred::New(env));
+          if (state->closed) {
+            d->Resolve(env.Null());
+            return d->Promise();
           }
-          state->done.BlockingCall([frame, failure, ok, d](Napi::Env env, Napi::Function) {
-            if (!ok) d->Reject(toJsError(env, failure->code, failure->message).Value());
-            else if (!frame->has_value()) d->Resolve(env.Null());
-            else d->Resolve(frameToJs(env, **frame));
+          state->begin(env);
+          state->serial->post([state, d]() {
+            auto frame = std::make_shared<std::optional<ffb::Frame>>();
+            auto failure = std::make_shared<Failure>();
+            bool ok = false;
+            try {
+              if (!state->closed) *frame = state->reader->next();
+              ok = true;
+            } catch (...) {
+              *failure = failureOf(std::current_exception());
+            }
+            state->done.BlockingCall([state, frame, failure, ok, d](Napi::Env env, Napi::Function) {
+              try {
+                if (!ok) d->Reject(toJsError(env, failure->code, failure->message).Value());
+                else if (!frame->has_value()) d->Resolve(env.Null());
+                else d->Resolve(frameToJs(env, **frame));
+              } catch (...) {
+                // The env is going away.
+              }
+              state->end(env);
+            });
           });
-        });
-        return d->Promise();
-      }));
-      r.Set("close", Napi::Function::New(env, [state](const Napi::CallbackInfo& ci) -> Napi::Value {
-        Napi::Env env = ci.Env();
-        auto d = std::make_shared<Napi::Promise::Deferred>(Napi::Promise::Deferred::New(env));
-        if (state->closed) {
-          d->Resolve(env.Undefined());
           return d->Promise();
-        }
-        state->closed = true;
-        state->ctx->job.cancel();
-        state->serial->post([state, d]() {
-          state->reader.reset();
-          state->done.BlockingCall([d](Napi::Env env, Napi::Function) { d->Resolve(env.Undefined()); });
-          state->done.Release();
-        });
-        return d->Promise();
-      }));
-      deferred->Resolve(r);
+        }));
+        r.Set("close", Napi::Function::New(env, [state](const Napi::CallbackInfo& ci) -> Napi::Value {
+          Napi::Env env = ci.Env();
+          auto d = std::make_shared<Napi::Promise::Deferred>(Napi::Promise::Deferred::New(env));
+          if (state->closed.exchange(true)) {
+            d->Resolve(env.Undefined());
+            return d->Promise();
+          }
+          state->ctx->job.cancel();
+          state->begin(env);
+          state->serial->post([state, d]() {
+            state->reader.reset();
+            state->done.BlockingCall([state, d](Napi::Env env, Napi::Function) {
+              try {
+                d->Resolve(env.Undefined());
+              } catch (...) {
+                // The env is going away.
+              }
+              state->ctx->keep.clear();
+              state->ctx->unwatch();
+            });
+            state->finish();
+          });
+          return d->Promise();
+        }));
+        deferred->Resolve(r);
+      } catch (...) {
+        // The env is going away.
+      }
     });
+    if (!ok) state->finish();
   });
-  return promise;
+
+  std::weak_ptr<JobContext> weak = ctx;
+  auto cancel = Napi::Function::New(env, [weak](const Napi::CallbackInfo&) {
+    if (auto c = weak.lock()) c->job.cancel();
+  });
+  Napi::Array result = Napi::Array::New(env, 2);
+  result.Set(0u, promise);
+  result.Set(1u, cancel);
+  return result;
 }
 
 Napi::Value Capabilities(const Napi::CallbackInfo& info) { return Napi::String::New(info.Env(), ffb::capabilities()); }

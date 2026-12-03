@@ -9,11 +9,11 @@ import { fileURLToPath } from "node:url";
 
 export interface NativeAddon {
   run(task: string, inputs: unknown[], output: unknown, options: string, job: object): [Promise<{ json: string; data?: Uint8Array }>, () => void];
-  open(kind: string, input: unknown, options: string, job: object): Promise<{
+  open(kind: string, input: unknown, options: string, job: object): [Promise<{
     info: string;
     next(): Promise<null | Record<string, unknown>>;
     close(): Promise<void>;
-  }>;
+  }>, () => void];
   capabilities(): string;
   version(): string;
 }

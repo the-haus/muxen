@@ -73,7 +73,7 @@ async function fileHandleInput(h: FileHandle, format?: string): Promise<NativeIn
 const engine: Engine = {
   name: "node",
 
-  async input(src: InputSource) {
+  async input(src: InputSource, signal?: AbortSignal) {
     const format = src && typeof src === "object" && "format" in src ? (src as { format?: string }).format : undefined;
     let s: unknown = src;
     if (src && typeof src === "object" && !(src instanceof URL)) {
@@ -82,7 +82,7 @@ const engine: Engine = {
     }
     if (s instanceof URL) s = s.protocol === "file:" ? fileURLToPath(s) : s.href;
     if (typeof s === "string") {
-      if (isHttpUrl(s)) return httpInput(s, format);
+      if (isHttpUrl(s)) return httpInput(s, format, signal ? { signal } : undefined);
       if (s.startsWith("file:")) s = fileURLToPath(s);
       return { kind: "url", url: s as string, ...(format ? { format } : {}) };
     }
@@ -136,8 +136,28 @@ const engine: Engine = {
 
   async open(kind, input, options, job) {
     const addon = loadAddon();
-    const reader = await addon.open(kind, input, options, jobObject(job));
-    const onAbort = () => { reader.close().catch(() => {}); };
+    if (job.signal?.aborted) throw new AbortError();
+    const [opening, cancel] = addon.open(kind, input, options, jobObject(job));
+    // Until the reader exists, an abort stops the open (a stream that never delivers).
+    const onOpenAbort = () => {
+      cancel();
+      if (input.kind === "stream") input.cancel?.();
+    };
+    job.signal?.addEventListener("abort", onOpenAbort, { once: true });
+    let reader: Awaited<typeof opening>;
+    try {
+      reader = await opening;
+    } finally {
+      job.signal?.removeEventListener("abort", onOpenAbort);
+    }
+    if (job.signal?.aborted) {
+      await reader.close();
+      throw new AbortError();
+    }
+    const onAbort = () => {
+      reader.close().catch(() => {});
+      if (input.kind === "stream") input.cancel?.();
+    };
     job.signal?.addEventListener("abort", onAbort, { once: true });
     return {
       info: reader.info,

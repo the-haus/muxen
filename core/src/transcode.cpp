@@ -671,6 +671,7 @@ void Engine::openVideoEncoder(InputFile& in, AVStream* ist) {
     if (!c) throw Error(Code::Internal, "out of memory");
     AVPixelFormat pf = choosePixFmt(codec, c.get(), static_cast<AVPixelFormat>(ist->codecpar->format), v.pixelFormat,
                                     tenBit && std::string(codec->name).find("hevc") != std::string::npos);
+    if (pf == AV_PIX_FMT_NONE) throw Error(Code::InvalidInput, "the video has no pixel format");
     const AVPixFmtDescriptor* pd = av_pix_fmt_desc_get(pf);
     bool needsEven = pd && (pd->log2_chroma_w > 0 || pd->log2_chroma_h > 0);
     auto [w, h] = targetSize(sw, sh, v, needsEven);

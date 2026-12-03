@@ -551,7 +551,7 @@ bool readBox(const uint8_t* d, size_t len, size_t at, Box& b) {
   } else if (size == 0) {
     size = len - at;
   }
-  if (size < header || at + size > len) return false;
+  if (size < header || size > len - at) return false;  // not at + size: a 64-bit size wraps it
   b.start = at;
   b.header = header;
   b.size = static_cast<size_t>(size);

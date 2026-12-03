@@ -28,6 +28,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <vector>
 
 #ifdef __EMSCRIPTEN_PTHREADS__
 #include <thread>
@@ -474,6 +475,30 @@ EMSCRIPTEN_KEEPALIVE void ffb_reader_close(int id) {
   r->job.cancel();
   r->exec->post([r]() { r->reader.reset(); });
   r->exec->stop();
+}
+
+// Starts `threads` threads that wait for one another, then end: the runtime
+// gives each a Web Worker, and the workers stay in its pool for the jobs that
+// follow. Returns at once; the host stays free to start the workers.
+EMSCRIPTEN_KEEPALIVE void ffb_warm(int threads) {
+#ifdef __EMSCRIPTEN_PTHREADS__
+  if (threads < 2) return;
+  std::thread([threads] {
+    std::mutex m;
+    std::condition_variable cv;
+    int started = 1;
+    std::vector<std::thread> all;
+    for (int i = 1; i < threads; i++)
+      all.emplace_back([&] {
+        std::unique_lock<std::mutex> l(m);
+        if (++started == threads) cv.notify_all();
+        cv.wait(l, [&] { return started == threads; });
+      });
+    for (auto& t : all) t.join();
+  }).detach();
+#else
+  (void)threads;
+#endif
 }
 
 EMSCRIPTEN_KEEPALIVE char* ffb_capabilities() { return dup(ffb::capabilities()); }

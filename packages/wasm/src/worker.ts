@@ -26,6 +26,8 @@ type Module = {
   _ffb_reader_close(id: number): void;
   _ffb_capabilities(): number;
   _ffb_version(): number;
+  /** Absent from modules built before it (a CDN copy of an older build). */
+  _ffb_warm?(threads: number): void;
   _ffb_free(p: number): void;
   UTF8ToString(p: number): string;
   stringToNewUTF8(s: string): number;
@@ -291,6 +293,7 @@ async function handle(m: ToWorker) {
         const version = mod!.UTF8ToString(p);
         mod!._ffb_free(p);
         post({ t: "ready", version });
+        if (m.warm) mod!._ffb_warm?.(m.warm);
       } catch (e) {
         post({ t: "error", id: -1, code: "INTERNAL", message: `can't load the WebAssembly module: ${(e as Error).message}` });
       }

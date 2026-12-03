@@ -140,6 +140,7 @@ here a `File` is read in slices as FFmpeg asks for them.
 
 ## Documentation
 
+- [Migrating from `ffmpeg-bindings`](../../MIGRATION.md): the package and native renames
 - [In the browser](../../docs/browser.md): threads and cross-origin isolation, how files are read, OPFS output, serving the `.wasm`
 - [React Native](../react-native/README.md)
 - [Licensing](../../docs/licensing.md): LGPL, the codec libraries, patents

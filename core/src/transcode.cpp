@@ -554,7 +554,15 @@ std::pair<int, int> targetSize(int sw, int sh, const VideoOpts& v, bool needsEve
   double s = 1;
   if (v.maxWidth && w > *v.maxWidth) s = std::min(s, *v.maxWidth / w);
   if (v.maxHeight && h > *v.maxHeight) s = std::min(s, *v.maxHeight / h);
-  return {rounder(w * s), rounder(h * s)};
+  int W = rounder(w * s), H = rounder(h * s);
+  // Rounding to even for 4:2:0 never goes past a maximum or, for a side that
+  // wasn't asked for, past the source (641x359 → 640x358, not 642x360).
+  auto down = [&](int x) { return needsEven ? std::max(2, x & ~1) : std::max(1, x); };
+  if (v.maxWidth && W > *v.maxWidth) W = down(*v.maxWidth);
+  if (v.maxHeight && H > *v.maxHeight) H = down(*v.maxHeight);
+  if (!v.width && W > static_cast<int>(std::floor(w * s + 1e-6))) W = down(static_cast<int>(std::floor(w * s + 1e-6)));
+  if (!v.height && H > static_cast<int>(std::floor(h * s + 1e-6))) H = down(static_cast<int>(std::floor(h * s + 1e-6)));
+  return {W, H};
 }
 
 AVPixelFormat choosePixFmt(const AVCodec* codec, const AVCodecContext* encCtx, AVPixelFormat src, const std::string& wanted, bool tenBit) {

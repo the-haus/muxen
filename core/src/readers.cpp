@@ -141,8 +141,6 @@ class FrameReader final : public StreamReader {
     if (maxH > 0 && h > maxH) s = std::min(s, maxH / h);
     width_ = std::max(1, static_cast<int>(std::lround(w * s)));
     height_ = std::max(1, static_cast<int>(std::lround(h * s)));
-    const AVPixFmtDescriptor* d = av_pix_fmt_desc_get(pix_);
-    if (d && (d->log2_chroma_w || d->log2_chroma_h)) { width_ += width_ & 1; height_ += height_ & 1; }
     AVRational fr = av_guess_frame_rate(in_.fmt, st_, nullptr);
     srcFps_ = fr.num > 0 && fr.den > 0 ? av_q2d(fr) : 0;
   }

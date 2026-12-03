@@ -50,6 +50,24 @@ const PATCHES = [
     replace: "if not ['android', 'ios', 'emscripten'].contains(system)",
     done: "'emscripten'].contains(system)",
   },
+  {
+    lib: "ffmpeg",
+    file: "libswscale/cms.c",
+    why: "Tone mapping (HDR to SDR) builds its lookup table on slice threads and fails with ENOSYS where there are none (single-threaded wasm); the rest of swscale falls back to one thread, so do the same here.",
+    find: `    ret = avpriv_slicethread_create2(&slicethread, &ctx, generate_slice, NULL, 0);
+    if (ret < 0)
+        return ret;`,
+    replace: `    ret = avpriv_slicethread_create2(&slicethread, &ctx, generate_slice, NULL, 0);
+    if (ret == AVERROR(ENOSYS)) {
+        /* No threads in this build: one slice, on this thread. */
+        ctx.slice_size = ctx.size_input;
+        generate_slice(&ctx, 0, 0, 1, 1);
+        return 0;
+    }
+    if (ret < 0)
+        return ret;`,
+    done: "/* No threads in this build: one slice, on this thread. */",
+  },
 ];
 
 export function applyPatches(lib) {

@@ -367,6 +367,7 @@ function ffmpegArgs(prof) {
 }
 
 function buildFfmpeg(prof) {
+  applyPatches("ffmpeg");
   const dir = freshDir(join(OUT, `ffmpeg-build-${values.profile}${gpl ? "-gpl" : ""}`));
   const args = ffmpegArgs(prof);
   run(join(VENDOR, "ffmpeg/configure"), args, { cwd: dir, env: { CFLAGS: "", CXXFLAGS: "", LDFLAGS: "" } });

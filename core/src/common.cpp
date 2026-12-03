@@ -220,6 +220,7 @@ static int64_t seekPacket(void* o, int64_t offset, int whence) {
 }
 
 static constexpr int kIoBuffer = 256 * 1024;
+static constexpr int64_t kNetworkTimeoutUs = 30 * 1000000LL;
 
 InputFile::InputFile(Job& j, const Input& input, bool findStreamInfo) : job(j) {
   fmt = avformat_alloc_context();
@@ -262,6 +263,10 @@ InputFile::InputFile(Job& j, const Input& input, bool findStreamInfo) : job(j) {
     }
     // What a user-supplied URL may reach. No 'concat' or 'subfile' tricks.
     av_dict_set(&opts, "protocol_whitelist", "file,http,https,tcp,tls,crypto,data,hls,pipe", 0);
+    // A server that stops answering: FFmpeg would wait for ever (rw_timeout
+    // defaults to none, and cancel() is the only other way out). Seconds of
+    // silence, not of transfer: a slow download is fine.
+    av_dict_set_int(&opts, "rw_timeout", kNetworkTimeoutUs, 0);
   }
 
   JobScope scope(job);

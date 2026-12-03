@@ -5,10 +5,10 @@
  * @module
  */
 
-import type { Engine, NativeInput, NativeJob, NativeReader, PreparedOutput } from "./engine.js";
+import type { Engine, NativeInput, NativeJob, NativeReader, NativeResult, PreparedOutput, Task } from "./engine.js";
 import { LOG_LEVELS, logLevelName } from "./engine.js";
-import { AbortError, InvalidArgumentError, toError } from "./errors.js";
-import { commonInput, commonOutput, descriptorFormat, extensionOf, mimeTypeFor } from "./io.js";
+import { AbortError, FFmpegError, InvalidArgumentError, IoError, toError } from "./errors.js";
+import { chunkBytes, commonInput, commonOutput, descriptorFormat, extensionOf, mimeTypeFor } from "./io.js";
 import type {
   AudioChunk,
   Capabilities,
@@ -46,11 +46,15 @@ function jobFrom(options: JobOptions | undefined): NativeJob {
   if (!(level in LOG_LEVELS)) throw new InvalidArgumentError(`logLevel must be one of ${Object.keys(LOG_LEVELS).join(", ")}`);
   const threads = options?.threads ?? 0;
   if (!Number.isInteger(threads) || threads < 0) throw new InvalidArgumentError("threads must be a whole number ≥ 0");
+  // A throwing callback must not take the process down (they run from engine
+  // event handlers) nor stop the job: what it throws is dropped.
+  const onProgress = options?.onProgress;
+  const onLog = options?.onLog;
   return {
     signal: options?.signal,
-    onProgress: options?.onProgress,
+    onProgress: onProgress ? (p) => { try { onProgress(p); } catch { /* the caller's bug: ignored */ } } : undefined,
     progressInterval: options?.progressInterval ?? 100,
-    onLog: options?.onLog ? (lvl, message) => options.onLog!({ level: lvl, message }) : undefined,
+    onLog: onLog ? (lvl, message) => { try { onLog({ level: lvl, message }); } catch { /* ignored */ } } : undefined,
     logLevel: level,
     threads,
   };
@@ -64,6 +68,148 @@ export function seconds(t: Time): number {
   const parts = s.split(":").map(Number);
   if (parts.some((p) => Number.isNaN(p))) throw new InvalidArgumentError(`'${t}' is not a time`);
   return parts.reduce((acc, p) => acc * 60 + p, 0);
+}
+
+/**
+ * The first error thrown by the caller's own code during a job: an input's
+ * read, a sink's write. The engine only sees "the read failed" and reports an
+ * IO or invalid-input error; the job rejects with this one instead.
+ */
+interface UserFault {
+  error?: unknown;
+  where?: "input" | "output";
+}
+
+function fault(f: UserFault, where: "input" | "output", e: unknown): unknown {
+  if (f.error === undefined) { f.error = e; f.where = where; }
+  return e;
+}
+
+/** Wraps the reads of a JS-backed input: chunks are checked, failures remembered. */
+function guardInput(i: NativeInput, f: UserFault): NativeInput {
+  if (i.kind === "random") {
+    const read = i.read;
+    return {
+      ...i,
+      async read(offset, length) {
+        try {
+          return chunkBytes(await read(offset, length));
+        } catch (e) {
+          throw fault(f, "input", e);
+        }
+      },
+    };
+  }
+  if (i.kind === "stream") {
+    const read = i.read;
+    return {
+      ...i,
+      async read() {
+        try {
+          const c = await read();
+          return c == null ? null : chunkBytes(c);
+        } catch (e) {
+          throw fault(f, "input", e);
+        }
+      },
+    };
+  }
+  return i;
+}
+
+function guardOutput(p: PreparedOutput, f: UserFault): PreparedOutput {
+  const o = p.output;
+  if (o.kind !== "sink") return p;
+  const write = o.write, seek = o.seek;
+  return {
+    ...p,
+    output: {
+      ...o,
+      write(chunk) {
+        try {
+          const r = write(chunk);
+          return r && typeof (r as Promise<void>).then === "function" ? Promise.resolve(r).catch((e) => { throw fault(f, "output", e); }) : r;
+        } catch (e) {
+          throw fault(f, "output", e);
+        }
+      },
+      ...(seek ? {
+        seek(pos: number) {
+          try {
+            const r = seek(pos);
+            return r && typeof (r as Promise<void>).then === "function" ? Promise.resolve(r).catch((e) => { throw fault(f, "output", e); }) : r;
+          } catch (e) {
+            throw fault(f, "output", e);
+          }
+        },
+      } : {}),
+    },
+  };
+}
+
+/** The error a job rejects with: the caller's own, when their code failed first. */
+function jobError(e: unknown, f: UserFault): Error {
+  const err = toError(e);
+  if (f.error === undefined || (err instanceof FFmpegError && err.code === "ABORTED")) return err;
+  if (f.error instanceof FFmpegError) return f.error;
+  const msg = f.error instanceof Error ? f.error.message : String(f.error);
+  const out = new IoError(f.where === "output" ? `writing the output failed: ${msg}` : `reading the input failed: ${msg}`);
+  (out as { cause?: unknown }).cause = f.error;
+  return out;
+}
+
+/** Lets go of stream inputs: a probe reads only the start, the rest must not stay locked or downloading. */
+function release(inputs: NativeInput[]) {
+  for (const i of inputs) if (i.kind === "stream") try { i.cancel?.(); } catch { /* ignore */ }
+}
+
+/** Closes readers that were dropped without `close()` or a finished loop. */
+const abandoned = typeof FinalizationRegistry !== "undefined"
+  ? new FinalizationRegistry<() => void>((close) => close())
+  : undefined;
+
+/** What a reader holds; kept apart from the reader object, so a dropped reader can be collected and closed. */
+interface ReaderState {
+  opened?: Promise<NativeReader>;
+  input?: NativeInput;
+  done: boolean;
+  closing?: Promise<void>;
+  /** Aborts on the caller's signal or on close: stops an open still in progress. */
+  abort: AbortController;
+  unlink(): void;
+}
+
+function readerState(signal: AbortSignal | undefined): ReaderState {
+  const abort = new AbortController();
+  const onAbort = () => abort.abort();
+  if (signal?.aborted) abort.abort();
+  else signal?.addEventListener("abort", onAbort, { once: true });
+  return { done: false, abort, unlink: () => signal?.removeEventListener("abort", onAbort) };
+}
+
+function closeReader(st: ReaderState): Promise<void> {
+  if (st.closing) return st.closing;
+  st.done = true;
+  abandoned?.unregister(st);
+  st.unlink();
+  const opened = st.opened;
+  st.closing = (async () => {
+    // Stops an open still in progress (and tells the engine the reader is done).
+    st.abort.abort();
+    if (!opened) return;
+    const r = await opened.catch(() => null);
+    try {
+      await r?.close();
+    } finally {
+      if (st.input) release([st.input]);
+    }
+  })();
+  return st.closing;
+}
+
+/** Made outside reader(), so it can't capture the reader object itself. */
+function finalizer(st: ReaderState): () => void {
+  return () => { void closeReader(st).catch(() => {}); };
 }
 
 export interface Api {
@@ -106,8 +252,8 @@ export interface Api {
 }
 
 export function createApi(engine: Engine): Api {
-  async function input(src: InputSource): Promise<NativeInput> {
-    const own = engine.input ? await engine.input(src) : null;
+  async function input(src: InputSource, signal?: AbortSignal): Promise<NativeInput> {
+    const own = engine.input ? await engine.input(src, signal) : null;
     if (own) return own;
     const common = commonInput(src);
     if (common) return common;
@@ -147,47 +293,74 @@ export function createApi(engine: Engine): Api {
     }
   }
 
+  /**
+   * One job, start to end: inputs and output resolved (abortable), the
+   * caller's callbacks guarded, stream inputs let go of whatever happens.
+   */
+  async function execute(
+    task: Task,
+    sources: InputSource[],
+    options: JobOptions | undefined,
+    coreOptions: object | undefined,
+    target?: () => Promise<PreparedOutput>,
+  ): Promise<NativeResult> {
+    checkSignal(options);
+    const signal = options?.signal;
+    const f: UserFault = {};
+    const inputs: NativeInput[] = [];
+    try {
+      const settled = await Promise.allSettled(sources.map((s) => input(s, signal)));
+      for (const r of settled) if (r.status === "fulfilled") inputs.push(r.value);
+      for (const r of settled) if (r.status === "rejected") throw r.reason;
+      const job = jobFrom(options);
+      const prepared = target ? guardOutput(await target(), f) : undefined;
+      try {
+        checkSignal(options);
+        const r = await engine.run(task, inputs.map((i) => guardInput(i, f)), prepared?.output ?? null, optionsJson(coreOptions), job);
+        await prepared?.finish?.();
+        return r;
+      } catch (e) {
+        const err = jobError(e, f);
+        await prepared?.fail?.(err);
+        throw err;
+      }
+    } catch (e) {
+      if (signal?.aborted) throw new AbortError();
+      throw e;
+    } finally {
+      release(inputs);
+    }
+  }
+
   const api: Api = {
     engine: engine.name,
 
     probe(src, options) {
       return run(async () => {
-        checkSignal(options);
-        const r = await engine.run("probe", [await input(src)], null, optionsJson(options), jobFrom(options));
+        const r = await execute("probe", [src], options, options);
         return JSON.parse(r.json) as ProbeResult;
       });
     },
 
     transcode(src, options = {}) {
       return run(async () => {
-        checkSignal(options);
         const sources = Array.isArray(src) ? src : [src];
         if (sources.length === 0) throw new InvalidArgumentError("transcode needs at least one input");
-        const inputs = await Promise.all(sources.map(input));
-        let format = options.format;
-        if (!format && typeof options.output === "string") format = undefined; // the core guesses from the path
-        const prepared = await output(options.output, format);
+        const format = options.format;
         const opts = { ...options } as TranscodeOptions;
         if (typeof opts.video === "string") opts.video = { codec: opts.video };
         if (typeof opts.audio === "string") opts.audio = { codec: opts.audio };
-        try {
-          const r = await engine.run("transcode", inputs, prepared.output, optionsJson(opts), jobFrom(options));
-          await prepared.finish?.();
-          const result = JSON.parse(r.json) as TranscodeResult;
-          if (r.data) result.data = r.data;
-          result.mimeType = mimeTypeFor(result.format, result.video != null);
-          return result;
-        } catch (e) {
-          await prepared.fail?.(e);
-          throw e;
-        }
+        const r = await execute("transcode", sources, options, opts, () => output(options.output, format));
+        const result = JSON.parse(r.json) as TranscodeResult;
+        if (r.data) result.data = r.data;
+        result.mimeType = mimeTypeFor(result.format, result.video != null);
+        return result;
       });
     },
 
     thumbnail(src, options) {
       return run(async () => {
-        checkSignal(options);
-        const r = await engine.run("thumbnail", [await input(src)], null, optionsJson(options), jobFrom(options));
+        const r = await execute("thumbnail", [src], options, options);
         const meta = JSON.parse(r.json) as Omit<ThumbnailResult, "data">;
         return { ...meta, data: r.data ?? new Uint8Array() };
       });
@@ -211,8 +384,7 @@ export function createApi(engine: Engine): Api {
 
     waveform(src, options) {
       return run(async () => {
-        checkSignal(options);
-        const r = await engine.run("waveform", [await input(src)], null, optionsJson(options), jobFrom(options));
+        const r = await execute("waveform", [src], options, options);
         const meta = JSON.parse(r.json) as { buckets: number; duration: number; sampleRate: number; channels: number };
         const bytes = r.data ?? new Uint8Array(meta.buckets * 8);
         // Copy into an aligned buffer: the bytes may start at any offset.
@@ -303,30 +475,31 @@ export function createApi(engine: Engine): Api {
     options: (FramesOptions | SamplesOptions) | undefined,
     map: (f: import("./engine.js").NativeFrame) => T,
   ): MediaReader<T, Info> {
-    let opened: Promise<NativeReader> | undefined;
-    let done = false;
+    const st = readerState(options?.signal);
     const open = () =>
-      (opened ??= (async () => {
+      (st.opened ??= (async () => {
         checkSignal(options);
+        const f: UserFault = {};
         try {
-          return await engine.open(kind, await input(src), optionsJson(options), jobFrom(options));
+          const job = jobFrom(options);
+          st.input = await input(src, st.abort.signal);
+          if (st.abort.signal.aborted) throw new AbortError();
+          return await engine.open(kind, guardInput(st.input, f), optionsJson(options), { ...job, signal: st.abort.signal });
         } catch (e) {
-          throw toError(e);
+          if (st.abort.signal.aborted) throw new AbortError();
+          throw jobError(e, f);
         }
       })());
-    const close = async () => {
-      if (done) return;
-      done = true;
-      if (opened) await (await opened.catch(() => null))?.close();
-    };
+    const close = () => closeReader(st);
     const it: MediaReader<T, Info> = {
       async info() {
         return JSON.parse((await open()).info) as Info;
       },
       async next() {
-        if (done) return { value: undefined, done: true };
+        if (st.done) return { value: undefined, done: true };
         try {
           const r = await open();
+          if (st.done) return { value: undefined, done: true };
           const f = await r.next();
           if (!f) {
             await close();
@@ -347,6 +520,7 @@ export function createApi(engine: Engine): Api {
         return it;
       },
     };
+    abandoned?.register(it, finalizer(st), st);
     return it;
   }
 

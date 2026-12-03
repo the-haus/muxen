@@ -43,25 +43,49 @@ export function blobSource(blob: Blob): RandomAccessSource {
   };
 }
 
+/** A stream chunk as bytes; anything else is the caller's bug, never silently coerced. */
+export function chunkBytes(value: unknown): Uint8Array {
+  if (value instanceof Uint8Array) return value;
+  if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return toBytes(value);
+  const what = value === null ? "null" : typeof value === "object" ? (value as object).constructor?.name ?? "object" : typeof value;
+  throw new InvalidArgumentError(`the input stream yielded ${what}, not bytes (Uint8Array, ArrayBuffer or a typed array)`);
+}
+
 /** Pull-based reader over a web stream or any async iterable. */
 export function streamReader(src: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>): { read(): Promise<Uint8Array | null>; cancel(): void } {
+  let cancelled = false;
   if (isReadableStream(src)) {
     const reader = src.getReader();
     return {
       async read() {
+        if (cancelled) return null;
         const { value, done } = await reader.read();
-        return done ? null : toBytes(value);
+        return done ? null : chunkBytes(value);
       },
-      cancel() { reader.cancel().catch(() => {}); },
+      cancel() {
+        if (cancelled) return;
+        cancelled = true;
+        reader.cancel().catch(() => {});
+      },
     };
   }
   const it = src[Symbol.asyncIterator]();
   return {
     async read() {
+      if (cancelled) return null;
       const { value, done } = await it.next();
-      return done ? null : toBytes(value as Uint8Array);
+      return done ? null : chunkBytes(value);
     },
-    cancel() { it.return?.()?.catch?.(() => {}); },
+    cancel() {
+      if (cancelled) return;
+      cancelled = true;
+      try {
+        // A generator that is mid-await throws if returned: nothing to do about that.
+        Promise.resolve(it.return?.()).catch(() => {});
+      } catch {
+        // A synchronous throw from return(): ignore.
+      }
+    },
   };
 }
 
@@ -154,9 +178,13 @@ export function mimeTypeFor(format: string, hasVideo: boolean): string {
  * An http(s) URL as an input, through `fetch`: random access with Range
  * requests when the server allows them (read in 1 MiB blocks), else one
  * streamed GET. The same on every engine, whatever TLS the native build has.
+ *
+ * `init.signal` aborts every request: the probe, each range read and the stream.
  */
 export async function httpInput(url: string, format?: string, init?: RequestInit): Promise<NativeInput> {
   const fmt = format ? { format } : {};
+  const headers = (extra: Record<string, string>) => ({ ...(init?.headers as Record<string, string> | undefined), ...extra });
+  const aborted = () => init?.signal?.aborted === true;
   let size = -1;
   let ranges = false;
   try {
@@ -165,15 +193,18 @@ export async function httpInput(url: string, format?: string, init?: RequestInit
       size = Number(head.headers.get("content-length") ?? -1);
       ranges = (head.headers.get("accept-ranges") ?? "").includes("bytes");
     }
-  } catch {
+  } catch (e) {
+    if (aborted()) throw e;
     // Some servers refuse HEAD: fall through to a probe with a range GET.
   }
   if (!ranges || !(size > 0)) {
-    const probe = await fetch(url, { ...init, headers: { ...(init?.headers as Record<string, string> | undefined), Range: "bytes=0-0" } });
+    const probe = await fetch(url, { ...init, headers: headers({ Range: "bytes=0-0" }) });
     const cr = probe.headers.get("content-range");
     if (probe.status === 206 && cr) {
       const total = Number(cr.split("/")[1]);
       if (total > 0) { size = total; ranges = true; }
+    } else {
+      ranges = false;
     }
     await probe.body?.cancel().catch(() => {});
   }
@@ -184,15 +215,45 @@ export async function httpInput(url: string, format?: string, init?: RequestInit
       ...fmt,
       async read(offset, length) {
         const end = Math.min(size, offset + length) - 1;
-        const r = await fetch(url, { ...init, headers: { ...(init?.headers as Record<string, string> | undefined), Range: `bytes=${offset}-${end}` } });
-        if (!r.ok) throw new IoError(`HTTP ${r.status} reading ${url}`);
-        return new Uint8Array(await r.arrayBuffer());
+        if (end < offset) return new Uint8Array();
+        const r = await fetch(url, { ...init, headers: headers({ Range: `bytes=${offset}-${end}` }) });
+        // Past the real end (the server's size was a lie): the end of the input.
+        if (r.status === 416) { await r.body?.cancel().catch(() => {}); return new Uint8Array(); }
+        if (!r.ok) { await r.body?.cancel().catch(() => {}); throw new IoError(`HTTP ${r.status} reading ${url}`); }
+        if (r.status === 206) return new Uint8Array(await r.arrayBuffer());
+        // A 200 to a range request: the whole body. Read up to our part, keep it, hang up.
+        return sliceOfBody(r, offset, end + 1 - offset);
       },
     };
   }
   const res = await fetch(url, init);
-  if (!res.ok || !res.body) throw new IoError(`HTTP ${res.status} for ${url}`);
+  if (!res.ok || !res.body) { await res.body?.cancel().catch(() => {}); throw new IoError(`HTTP ${res.status} for ${url}`); }
   return { kind: "stream", ...streamReader(res.body), ...(size > 0 ? { size } : {}), ...fmt };
+}
+
+/** Bytes [offset, offset + length) of a response's body, reading no further. */
+async function sliceOfBody(r: Response, offset: number, length: number): Promise<Uint8Array> {
+  if (!r.body) return new Uint8Array();
+  const out = new Uint8Array(length);
+  let filled = 0;
+  let at = 0;
+  const reader = r.body.getReader();
+  try {
+    while (filled < length) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const from = Math.max(0, offset - at);
+      if (from < value.length) {
+        const part = value.subarray(from, Math.min(value.length, from + length - filled));
+        out.set(part, filled);
+        filled += part.length;
+      }
+      at += value.length;
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+  return out.subarray(0, filled);
 }
 
 export function isHttpUrl(s: string): boolean {

@@ -33,13 +33,13 @@ import {
   type OutputTarget,
   type PreparedOutput,
 } from "@muxen/core";
-import type { FFmpeg, NativeRunResult } from "./specs/FFmpeg.nitro";
+import type { Muxen, NativeRunResult } from "./specs/Muxen.nitro";
 
 export * from "@muxen/core";
 
-let native: FFmpeg | undefined;
-function ffmpeg(): FFmpeg {
-  native ??= NitroModules.createHybridObject<FFmpeg>("FFmpeg");
+let native: Muxen | undefined;
+function hybrid(): Muxen {
+  native ??= NitroModules.createHybridObject<Muxen>("Muxen");
   return native;
 }
 
@@ -152,7 +152,7 @@ const engine: Engine = {
     if (job.signal?.aborted) throw new AbortError();
     const { json, buffers } = await marshalInputs(inputs);
     const id = nextId++;
-    const m = ffmpeg();
+    const m = hybrid();
     // A JS sink (a stream or callback) receives the bytes as the native side
     // writes them; writes are chained so a slow sink sees them in order.
     let sink: Extract<NativeOutput, { kind: "sink" }> | undefined;
@@ -216,7 +216,7 @@ const engine: Engine = {
   async open(kind, input, options, job) {
     const { json, buffers } = await marshalInputs([input]);
     const id = nextId++;
-    const m = ffmpeg();
+    const m = hybrid();
     let closed = false;
     const close = async () => {
       if (closed) return;
@@ -256,7 +256,7 @@ const engine: Engine = {
   },
 
   async capabilities() {
-    return ffmpeg().capabilities();
+    return hybrid().capabilities();
   },
 };
 
@@ -281,7 +281,7 @@ export const {
 
 /** The FFmpeg version inside this build. */
 export function ffmpegVersion(): string {
-  return ffmpeg().version();
+  return hybrid().version();
 }
 
 export default api;

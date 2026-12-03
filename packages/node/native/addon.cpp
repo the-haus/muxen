@@ -794,4 +794,4 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
 
 }  // namespace
 
-NODE_API_MODULE(ffb_node, Init)
+NODE_API_MODULE(muxen, Init)

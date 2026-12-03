@@ -16,10 +16,10 @@
 #include <mutex>
 #include <thread>
 
-#include "HybridFFmpegSpec.hpp"
+#include "HybridMuxenSpec.hpp"
 #include "ffb/ffb.hpp"
 
-namespace margelo::nitro::ffmpegbindings {
+namespace margelo::nitro::muxen {
 
 /// A thread that runs posted steps one after another. Destroying it (or
 /// stop()) lets it finish what is queued, then exit. Its state is shared with
@@ -43,9 +43,9 @@ class SerialThread {
   std::shared_ptr<State> state_ = std::make_shared<State>();
 };
 
-class HybridFFmpeg : public HybridFFmpegSpec {
+class HybridMuxen : public HybridMuxenSpec {
  public:
-  HybridFFmpeg() : HybridObject(TAG) {}
+  HybridMuxen() : HybridObject(TAG) {}
 
   std::shared_ptr<Promise<NativeRunResult>> run(
       double id, const std::string& task, const std::string& inputsJson, const std::vector<std::shared_ptr<ArrayBuffer>>& buffers,
@@ -77,4 +77,4 @@ class HybridFFmpeg : public HybridFFmpegSpec {
   std::map<int, std::shared_ptr<Reader>> readers_;
 };
 
-}  // namespace margelo::nitro::ffmpegbindings
+}  // namespace margelo::nitro::muxen

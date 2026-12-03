@@ -1,6 +1,6 @@
 # The Node.js addon, built by cmake-js: the core plus native/addon.cpp.
 cmake_minimum_required(VERSION 3.20)
-project(ffb_node CXX C)
+project(muxen CXX C)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 

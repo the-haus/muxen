@@ -1,7 +1,7 @@
 // The wasm engine under Node (same V8 as Chromium): load, first job, then medians.
 import { pathToFileURL } from "node:url";
 // Usage: node bench/wasm.mjs [mt|st] [runs=5] [json]
-// WASM_DIR=<dir with ffb-*.mjs/.wasm> compares another build.
+// WASM_DIR=<dir with muxen-*.mjs/.wasm> compares another build.
 import * as ff from "@muxen/web";
 import { join } from "node:path";
 import { median } from "./jobs.mjs";

@@ -56,7 +56,7 @@ class StreamReader : public Reader {
         continue;
       }
       if (r != AVERROR_EOF && r != AVERROR(EAGAIN)) {
-        job_.log(AV_LOG_WARNING, "ffb: decode error: " + averrString(r));
+        job_.log(AV_LOG_WARNING, "[muxen] decode error: " + averrString(r));
         // While draining, a decoder may report an error and still hold frames:
         // keep asking, a bounded number of times.
         if (sentEof_ && ++drainErrors_ < 64) continue;

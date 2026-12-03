@@ -2,7 +2,7 @@
 // registers the Nitro HybridObjects.
 #include <jni.h>
 
-#include "FFmpegBindingsOnLoad.hpp"
+#include "MuxenOnLoad.hpp"
 
 extern "C" {
 // From libavcodec/jni.h, declared here so the headers needn't ship.
@@ -11,5 +11,5 @@ int av_jni_set_java_vm(void* vm, void* log_ctx);
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
   av_jni_set_java_vm(vm, nullptr);
-  return margelo::nitro::ffmpegbindings::initialize(vm);
+  return margelo::nitro::muxen::initialize(vm);
 }

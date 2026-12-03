@@ -43,7 +43,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: addon-${{ matrix.target }}
-          path: packages/node/npm/*/ffb_node.node
+          path: packages/node/npm/*/muxen.node
 
   wasm:
     runs-on: ubuntu-24.04

@@ -48,7 +48,7 @@ export interface WasmConfig {
    */
   threads?: boolean;
   /**
-   * Where `ffb-mt.mjs`, `ffb-st.mjs` and their `.wasm` files are served from,
+   * Where `muxen-mt.mjs`, `muxen-st.mjs` and their `.wasm` files are served from,
    * if not next to this package (a CDN, a public folder). Ends with "/".
    */
   wasmBase?: string;

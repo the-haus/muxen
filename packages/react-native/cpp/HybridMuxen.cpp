@@ -1,11 +1,11 @@
-#include "HybridFFmpeg.hpp"
+#include "HybridMuxen.hpp"
 
 #include <stdexcept>
 #include <utility>
 
 #include "json.hpp"
 
-namespace margelo::nitro::ffmpegbindings {
+namespace margelo::nitro::muxen {
 
 using json = nlohmann::json;
 
@@ -150,7 +150,7 @@ NativeRunResult withBytes(std::string text, std::vector<uint8_t>&& bytes, std::o
 // ---------------------------------------------------------------------------
 // Tasks
 
-std::shared_ptr<Promise<NativeRunResult>> HybridFFmpeg::run(
+std::shared_ptr<Promise<NativeRunResult>> HybridMuxen::run(
     double idNum, const std::string& task, const std::string& inputsJson, const std::vector<std::shared_ptr<ArrayBuffer>>& buffersIn,
     const std::string& outputJson, const std::string& optionsJson, const std::string& jobJson,
     const std::optional<std::function<void(const std::string&)>>& onProgress,
@@ -184,7 +184,7 @@ std::shared_ptr<Promise<NativeRunResult>> HybridFFmpeg::run(
     jobs_[id] = job;
   }
   // The thread holds the object alive (shared_from_this) until the job ends.
-  auto self = shared_cast<HybridFFmpeg>();
+  auto self = shared_cast<HybridMuxen>();
   std::thread([self, id, job, task, buffers = std::move(buffers), inputs = std::move(inputs), output = std::move(output),
                options = optionsJson, promise]() mutable {
     ffb::Result r;
@@ -209,7 +209,7 @@ std::shared_ptr<Promise<NativeRunResult>> HybridFFmpeg::run(
   return promise;
 }
 
-void HybridFFmpeg::cancel(double idNum) {
+void HybridMuxen::cancel(double idNum) {
   int id = static_cast<int>(idNum);
   std::lock_guard<std::mutex> l(mutex_);
   if (auto it = jobs_.find(id); it != jobs_.end()) it->second->cancel();
@@ -219,7 +219,7 @@ void HybridFFmpeg::cancel(double idNum) {
 // ---------------------------------------------------------------------------
 // Readers
 
-std::shared_ptr<Promise<std::string>> HybridFFmpeg::openReader(double idNum, const std::string& kind, const std::string& inputJson,
+std::shared_ptr<Promise<std::string>> HybridMuxen::openReader(double idNum, const std::string& kind, const std::string& inputJson,
                                                                const std::vector<std::shared_ptr<ArrayBuffer>>& buffers,
                                                                const std::string& optionsJson, const std::string& jobJson) {
   auto promise = Promise<std::string>::create();
@@ -256,7 +256,7 @@ std::shared_ptr<Promise<std::string>> HybridFFmpeg::openReader(double idNum, con
   return promise;
 }
 
-std::shared_ptr<Promise<NativeRunResult>> HybridFFmpeg::readNext(double idNum) {
+std::shared_ptr<Promise<NativeRunResult>> HybridMuxen::readNext(double idNum) {
   auto promise = Promise<NativeRunResult>::create();
   std::shared_ptr<Reader> r;
   {
@@ -284,7 +284,7 @@ std::shared_ptr<Promise<NativeRunResult>> HybridFFmpeg::readNext(double idNum) {
   return promise;
 }
 
-std::shared_ptr<Promise<void>> HybridFFmpeg::closeReader(double idNum) {
+std::shared_ptr<Promise<void>> HybridMuxen::closeReader(double idNum) {
   auto promise = Promise<void>::create();
   std::shared_ptr<Reader> r;
   {
@@ -312,7 +312,7 @@ std::shared_ptr<Promise<void>> HybridFFmpeg::closeReader(double idNum) {
 
 // ---------------------------------------------------------------------------
 
-std::string HybridFFmpeg::capabilities() { return ffb::capabilities(); }
-std::string HybridFFmpeg::version() { return ffb::ffmpegVersion(); }
+std::string HybridMuxen::capabilities() { return ffb::capabilities(); }
+std::string HybridMuxen::version() { return ffb::ffmpegVersion(); }
 
-}  // namespace margelo::nitro::ffmpegbindings
+}  // namespace margelo::nitro::muxen

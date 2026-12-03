@@ -1,8 +1,8 @@
 {
   "$schema": "https://nitro.margelo.com/nitro.schema.json",
-  "cxxNamespace": ["ffmpegbindings"],
-  "ios": { "iosModuleName": "FFmpegBindings" },
-  "android": { "androidNamespace": ["ffmpegbindings"], "androidCxxLibName": "FFmpegBindings" },
-  "autolinking": { "FFmpeg": { "all": { "language": "c++", "implementationClassName": "HybridFFmpeg" } } },
+  "cxxNamespace": ["muxen"],
+  "ios": { "iosModuleName": "Muxen" },
+  "android": { "androidNamespace": ["muxen"], "androidCxxLibName": "Muxen" },
+  "autolinking": { "Muxen": { "all": { "language": "c++", "implementationClassName": "HybridMuxen" } } },
   "ignorePaths": ["node_modules"]
 }

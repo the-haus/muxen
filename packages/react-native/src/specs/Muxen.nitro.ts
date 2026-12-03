@@ -18,7 +18,7 @@ export interface NativeRunResult {
   chunks?: number;
 }
 
-export interface FFmpeg extends HybridObject<{ ios: "c++"; android: "c++" }> {
+export interface Muxen extends HybridObject<{ ios: "c++"; android: "c++" }> {
   /**
    * Starts a task. `inputsJson` is an array of `{kind:"url",url}` or
    * `{kind:"bytes",index}` (into `buffers`), each with an optional `format`.

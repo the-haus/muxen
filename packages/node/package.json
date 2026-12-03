@@ -51,7 +51,7 @@
   },
   "scripts": {
     "build:native": "PATH=\"$npm_config_local_prefix/.tools/py/bin:$PATH\" cmake-js build --CDCMAKE_BUILD_TYPE=Release -G Ninja",
-    "build": "tsup src/index.ts --format esm,cjs --sourcemap --clean --external ./build/Release/ffb_node.node && tsc -p tsconfig.json --emitDeclarationOnly",
+    "build": "tsup src/index.ts --format esm,cjs --sourcemap --clean --external ./build/Release/muxen.node && tsc -p tsconfig.json --emitDeclarationOnly",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "stage": "node scripts/stage.mjs"

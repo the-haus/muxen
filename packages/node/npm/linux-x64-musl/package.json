@@ -18,9 +18,9 @@
     "directory": "packages/node/npm/linux-x64-musl"
   },
   "license": "LGPL-2.1-or-later",
-  "main": "ffb_node.node",
+  "main": "muxen.node",
   "files": [
-    "ffb_node.node"
+    "muxen.node"
   ],
   "os": [
     "linux"

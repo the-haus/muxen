@@ -14,19 +14,19 @@ def reactNativeArchitectures() {
 }
 
 def getExtOrDefault(name) {
-  return rootProject.ext.has(name) ? rootProject.ext.get(name) : project.properties["FFmpegBindings_" + name]
+  return rootProject.ext.has(name) ? rootProject.ext.get(name) : project.properties["Muxen_" + name]
 }
 
 def getExtOrIntegerDefault(name) {
-  return rootProject.ext.has(name) ? rootProject.ext.get(name) : (project.properties["FFmpegBindings_" + name]).toInteger()
+  return rootProject.ext.has(name) ? rootProject.ext.get(name) : (project.properties["Muxen_" + name]).toInteger()
 }
 
 apply plugin: "com.android.library"
 apply plugin: "org.jetbrains.kotlin.android"
-apply from: "../nitrogen/generated/android/FFmpegBindings+autolinking.gradle"
+apply from: "../nitrogen/generated/android/Muxen+autolinking.gradle"
 
 android {
-  namespace "com.margelo.nitro.ffmpegbindings"
+  namespace "com.margelo.nitro.muxen"
 
   ndkVersion getExtOrDefault("ndkVersion")
   compileSdkVersion getExtOrIntegerDefault("compileSdkVersion")

@@ -58,8 +58,8 @@ export function loadAddon(): NativeAddon {
   const candidates = [
     ...(override ? [override] : []),
     `@muxen/node-${id}`,
-    join(here, "..", "build", "Release", "ffb_node.node"),
-    join(here, "..", "..", "build", "Release", "ffb_node.node"),
+    join(here, "..", "build", "Release", "muxen.node"),
+    join(here, "..", "..", "build", "Release", "muxen.node"),
   ];
   for (const c of candidates) {
     try {

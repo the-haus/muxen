@@ -28,6 +28,6 @@ docker run --rm ${PLATFORM:+--platform $PLATFORM} -v "$PWD":/src:ro -v "$PWD/pac
   npx vitest run 2>&1 | grep -E "×|Tests |Error" 
   node scripts/stage.mjs
   ID=linux-$ARCH$([ "$LIBC" = musl ] && echo -musl || true)
-  cp npm/$ID/ffb_node.node /out/$ID/
+  cp npm/$ID/muxen.node /out/$ID/
   ls -la /out/$ID/
 '

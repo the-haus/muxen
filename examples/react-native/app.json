@@ -1,14 +1,14 @@
 {
   "expo": {
-    "name": "FFB Example",
-    "slug": "ffmpeg-bindings-example",
+    "name": "Muxen Example",
+    "slug": "muxen-example",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.ffmpegbindings.example"
+      "bundleIdentifier": "dev.muxen.example"
     },
     "android": {
       "adaptiveIcon": {
@@ -18,7 +18,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.ffmpegbindings.example"
+      "package": "dev.muxen.example"
     },
     "web": {
       "favicon": "./assets/favicon.png"

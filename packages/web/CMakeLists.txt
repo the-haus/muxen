@@ -1,7 +1,7 @@
 # The WebAssembly module, built with emcmake for one variant:
 #   -DFFB_VARIANT=mt  threads (SharedArrayBuffer, cross-origin isolated pages)
 #   -DFFB_VARIANT=st  single thread (any page)
-# Output: wasm/ffb-<variant>.mjs + .wasm, loaded by src/worker.ts.
+# Output: wasm/muxen-<variant>.mjs + .wasm, loaded by src/worker.ts.
 cmake_minimum_required(VERSION 3.20)
 project(ffb_wasm CXX C)
 set(CMAKE_CXX_STANDARD 17)
@@ -24,7 +24,7 @@ add_subdirectory(../../core core)
 add_executable(ffb native/wasm.cpp)
 target_include_directories(ffb PRIVATE ../../core/third_party)
 target_link_libraries(ffb PRIVATE ffb_core)
-set_target_properties(ffb PROPERTIES OUTPUT_NAME "ffb-${FFB_VARIANT}" SUFFIX ".mjs"
+set_target_properties(ffb PROPERTIES OUTPUT_NAME "muxen-${FFB_VARIANT}" SUFFIX ".mjs"
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/wasm")
 
 set(FFB_LINK

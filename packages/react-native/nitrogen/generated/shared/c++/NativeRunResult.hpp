@@ -34,7 +34,7 @@
 #include <NitroModules/ArrayBuffer.hpp>
 #include <optional>
 
-namespace margelo::nitro::ffmpegbindings {
+namespace margelo::nitro::muxen {
 
   /**
    * A struct which can be represented as a JavaScript object (NativeRunResult).
@@ -53,22 +53,22 @@ namespace margelo::nitro::ffmpegbindings {
     friend bool operator==(const NativeRunResult& lhs, const NativeRunResult& rhs) = default;
   };
 
-} // namespace margelo::nitro::ffmpegbindings
+} // namespace margelo::nitro::muxen
 
 namespace margelo::nitro {
 
   // C++ NativeRunResult <> JS NativeRunResult (object)
   template <>
-  struct JSIConverter<margelo::nitro::ffmpegbindings::NativeRunResult> final {
-    static inline margelo::nitro::ffmpegbindings::NativeRunResult fromJSI(jsi::Runtime& runtime, const jsi::Value& arg) {
+  struct JSIConverter<margelo::nitro::muxen::NativeRunResult> final {
+    static inline margelo::nitro::muxen::NativeRunResult fromJSI(jsi::Runtime& runtime, const jsi::Value& arg) {
       jsi::Object obj = arg.asObject(runtime);
-      return margelo::nitro::ffmpegbindings::NativeRunResult(
+      return margelo::nitro::muxen::NativeRunResult(
         JSIConverter<std::string>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "json"))),
         JSIConverter<std::optional<std::shared_ptr<ArrayBuffer>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "data"))),
         JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "chunks")))
       );
     }
-    static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::ffmpegbindings::NativeRunResult& arg) {
+    static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::muxen::NativeRunResult& arg) {
       jsi::Object obj(runtime);
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "json"), JSIConverter<std::string>::toJSI(runtime, arg.json));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "data"), JSIConverter<std::optional<std::shared_ptr<ArrayBuffer>>>::toJSI(runtime, arg.data));

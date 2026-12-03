@@ -710,7 +710,7 @@ void Engine::openVideoEncoder(InputFile& in, AVStream* ist) {
     } catch (const Error& e) {
       // A pixel format the hardware encoder can't take: the software one may.
       if (e.code != Code::Unsupported || i + 1 >= candidates.size()) throw;
-      job_.log(AV_LOG_VERBOSE, std::string("ffb: ") + e.what() + "; trying the next encoder");
+      job_.log(AV_LOG_VERBOSE, std::string("[muxen] ") + e.what() + "; trying the next encoder");
       continue;
     }
     if (pf == AV_PIX_FMT_NONE) throw Error(Code::InvalidInput, "the video has no pixel format");
@@ -781,7 +781,7 @@ void Engine::openVideoEncoder(InputFile& in, AVStream* ist) {
     av_dict_free(&dict);
     if (ret < 0) {
       lastError = std::string(codec->name) + ": " + averrString(ret);
-      job_.log(AV_LOG_WARNING, "ffb: " + lastError + (i + 1 < candidates.size() ? "; trying the next encoder" : ""));
+      job_.log(AV_LOG_WARNING, "[muxen] " + lastError + (i + 1 < candidates.size() ? "; trying the next encoder" : ""));
       if (job_.cancelled()) throw Error(Code::Aborted, "aborted");
       continue;
     }
@@ -1198,7 +1198,7 @@ void Engine::convertSubtitle(SubtitleConversion& c, AVPacket* pkt, double cut, s
   std::vector<uint8_t> buf(1 << 16);
   int n = avcodec_encode_subtitle(c.enc.get(), buf.data(), static_cast<int>(buf.size()), &sub);
   if (n <= 0) {
-    job_.log(AV_LOG_WARNING, "ffb: skipped a subtitle that couldn't be converted");
+    job_.log(AV_LOG_WARNING, "[muxen] skipped a subtitle that couldn't be converted");
     return;
   }
   PacketPtr out = makePacket();
@@ -1240,7 +1240,7 @@ void Engine::runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const S
   if (seg.start && *seg.start > 0) {
     if (!seekBefore(job_, fmt, vIdx, cut)) {
       // Unseekable input: decode from the start; the trim filter discards.
-      job_.log(AV_LOG_VERBOSE, "ffb: input not seekable, reading from the start");
+      job_.log(AV_LOG_VERBOSE, "[muxen] input not seekable, reading from the start");
     }
   }
 
@@ -1298,7 +1298,7 @@ void Engine::runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const S
       if (job_.cancelled()) throw Error(Code::Aborted, "aborted");
       if (overPixels()) throw Error(Code::Limit, "the video has more pixels than limits.maxPixels");
       // A damaged packet: skip it, as ffmpeg does, rather than fail the job.
-      job_.log(AV_LOG_WARNING, std::string("ffb: skipped a damaged ") + (isVideo ? "video" : "audio") + " packet: " + averrString(ret));
+      job_.log(AV_LOG_WARNING, std::string("[muxen] skipped a damaged ") + (isVideo ? "video" : "audio") + " packet: " + averrString(ret));
       return;
     }
     while (true) {
@@ -1306,7 +1306,7 @@ void Engine::runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const S
       if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) break;
       if (ret < 0) {
         if (overPixels()) throw Error(Code::Limit, "the video has more pixels than limits.maxPixels");
-        job_.log(AV_LOG_WARNING, std::string("ffb: decode error: ") + averrString(ret));
+        job_.log(AV_LOG_WARNING, std::string("[muxen] decode error: ") + averrString(ret));
         break;
       }
       frame->pts = frame->best_effort_timestamp;
@@ -1333,7 +1333,7 @@ void Engine::runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const S
     if (ret == AVERROR_EOF || (ret == AVERROR(EIO) && avio_feof(fmt->pb))) break;
     if (ret < 0) {
       if (job_.cancelled()) throw Error(Code::Aborted, "aborted");
-      if (ret == AVERROR_INVALIDDATA) { job_.log(AV_LOG_WARNING, "ffb: skipped damaged data"); continue; }
+      if (ret == AVERROR_INVALIDDATA) { job_.log(AV_LOG_WARNING, "[muxen] skipped damaged data"); continue; }
       check(job_, ret, Code::InvalidInput, "reading the input");
     }
     AVPacket* pkt = pkt_.get();

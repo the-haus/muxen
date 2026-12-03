@@ -8,7 +8,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@muxen/muxen": "workspace:*",
+    "@muxen/media": "workspace:*",
     "@muxen/web": "workspace:*"
   },
   "devDependencies": {

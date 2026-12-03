@@ -1,4 +1,4 @@
-import { concat, transcode } from "@muxen/muxen";
+import { concat, transcode } from "@muxen/media";
 declare const a: string, b: string, c: string;
 // ---cut---
 // #region upload

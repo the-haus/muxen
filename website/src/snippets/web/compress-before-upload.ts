@@ -1,4 +1,4 @@
-import { FFmpegError, presets, probe, transcode } from "@muxen/muxen";
+import { FFmpegError, presets, probe, transcode } from "@muxen/media";
 declare const progress: HTMLProgressElement;
 // ---cut---
 /** Compress a picked video on the device before uploading it: smaller, faster, no GPS tags. */

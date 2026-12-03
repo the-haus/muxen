@@ -1,11 +1,11 @@
 # In the browser
 
-`@muxen/web` (also what `@muxen/muxen` resolves to in a
+`@muxen/web` (also what `@muxen/media` resolves to in a
 browser bundle) runs FFmpeg compiled to WebAssembly, in Web Workers. The page
 never blocks.
 
 ```ts
-import { probe, transcode, thumbnail } from "@muxen/muxen";
+import { probe, transcode, thumbnail } from "@muxen/media";
 
 const file = input.files![0]!;
 const info = await probe(file);

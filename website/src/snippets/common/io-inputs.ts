@@ -1,4 +1,4 @@
-import { probe, type RandomAccessSource } from "@muxen/muxen";
+import { probe, type RandomAccessSource } from "@muxen/media";
 declare const bytes: Uint8Array;
 declare const chunks: AsyncIterable<Uint8Array>;
 declare function readRange(offset: number, length: number): Promise<Uint8Array>;

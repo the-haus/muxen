@@ -5,14 +5,14 @@ description: "Install the WebAssembly engine, probe and transcode a File in the 
 import { Aside, Steps, Tabs, TabItem } from "@astrojs/starlight/components";
 import Snippet from "../../../components/Snippet.astro";
 
-In a browser, `@muxen/muxen` resolves to `@muxen/web`: FFmpeg 9.1 compiled to WebAssembly,
+In a browser, `@muxen/media` resolves to `@muxen/web`: FFmpeg 9.1 compiled to WebAssembly,
 running in Web Workers, so the page never blocks. On a cross-origin isolated page it uses the threaded build (with
 SIMD), several times faster for video; elsewhere the single-threaded build, with the same API and the same results.
 
 ## Install
 
 ```bash
-npm install @muxen/muxen @muxen/web
+npm install @muxen/media @muxen/web
 ```
 
 ## A first job

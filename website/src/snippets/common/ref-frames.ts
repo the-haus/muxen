@@ -1,4 +1,4 @@
-import { frames, samples } from "@muxen/muxen";
+import { frames, samples } from "@muxen/media";
 // ---cut---
 // #region frames
 const reader = frames(input, { fps: 2, maxSize: 224, pixelFormat: "rgb24" });

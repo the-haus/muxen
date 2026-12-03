@@ -85,7 +85,7 @@ importers:
 
   examples/web:
     dependencies:
-      '@muxen/muxen':
+      '@muxen/media':
         specifier: workspace:*
         version: link:../../packages/muxen
       '@muxen/web':

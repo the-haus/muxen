@@ -18,7 +18,7 @@ and return objects.
 
 | Package | What it is |
 | --- | --- |
-| `@muxen/muxen` | The API, resolved to the right engine through `package.json` export conditions: `node` → the addon, `browser` (and `worker`, `deno`) → WebAssembly, `react-native` → the Nitro module. |
+| `@muxen/media` | The API, resolved to the right engine through `package.json` export conditions: `node` → the addon, `browser` (and `worker`, `deno`) → WebAssembly, `react-native` → the Nitro module. |
 | `@muxen/node` | The Node.js engine. Its binary comes from an optional dependency for your platform (`@muxen/node-<platform>-<arch>`). |
 | `@muxen/web` | The browser engine: a worker script and two WebAssembly builds, threaded (`muxen-mt`) and single-threaded (`muxen-st`). |
 | `@muxen/react-native` | The React Native engine, with prebuilt static libraries for iOS and Android. |

@@ -1,4 +1,4 @@
-import { frames } from "@muxen/muxen";
+import { frames } from "@muxen/media";
 declare function classify(tensor: Float32Array, shape: [number, number, number]): Promise<string>;
 // ---cut---
 // #region gray

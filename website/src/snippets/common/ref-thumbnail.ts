@@ -1,4 +1,4 @@
-import { thumbnail, thumbnails } from "@muxen/muxen";
+import { thumbnail, thumbnails } from "@muxen/media";
 // ---cut---
 // #region thumbnail
 // One frame: by default 10 % in (at most 10 s), upright, as JPEG.

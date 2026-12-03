@@ -7,5 +7,5 @@ export default defineConfig({
   server: { headers },
   preview: { headers },
   worker: { format: "es" },
-  optimizeDeps: { exclude: ["@muxen/muxen", "@muxen/web"] },
+  optimizeDeps: { exclude: ["@muxen/media", "@muxen/web"] },
 });

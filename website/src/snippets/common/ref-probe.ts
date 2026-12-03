@@ -1,4 +1,4 @@
-import { probe } from "@muxen/muxen";
+import { probe } from "@muxen/media";
 // ---cut---
 const info = await probe(input);
 

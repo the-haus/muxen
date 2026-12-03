@@ -13,7 +13,7 @@ issue, discussion or pull request for it.
 
 Include, if you can:
 
-- the package and version (`@muxen/muxen`, `@muxen/node`, `@muxen/web`,
+- the package and version (`@muxen/media`, `@muxen/node`, `@muxen/web`,
   `@muxen/react-native`), the engine and the platform;
 - the `capabilities()` output;
 - a file that triggers the problem and the call that reads it;

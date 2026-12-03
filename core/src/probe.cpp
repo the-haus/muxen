@@ -75,7 +75,7 @@ static json describeStream(const AVFormatContext* fmt, const AVStream* st) {
     int rot = InputFile::rotation(st);
     AVRational sar = av_guess_sample_aspect_ratio(const_cast<AVFormatContext*>(fmt), const_cast<AVStream*>(st), nullptr);
     if (sar.num <= 0 || sar.den <= 0) sar = {1, 1};
-    int dw = static_cast<int>(std::lround(p->width * av_q2d(sar)));
+    int dw = p->width > 0 ? displayWidth(p->width, sar) : p->width;
     int dh = p->height;
     if (rot == 90 || rot == 270) std::swap(dw, dh);
     AVRational dar{0, 1};

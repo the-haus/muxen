@@ -1,5 +1,7 @@
 #include <algorithm>
+#include <cctype>
 #include <cstdarg>
+#include <cstdlib>
 #include <cstdio>
 #include <mutex>
 #include <sstream>
@@ -122,21 +124,51 @@ json parseOptions(const std::string& text) {
   }
 }
 
+// Times beyond this many seconds (~317 years) are errors: in microseconds
+// they would overflow int64 arithmetic in FFmpeg and here.
+static constexpr double kMaxTime = 1e10;
+
+static double checkedTime(double d, const char* key) {
+  if (!std::isfinite(d)) throw Error(Code::InvalidArgument, std::string(key) + " must be finite");
+  if (std::fabs(d) > kMaxTime) throw Error(Code::InvalidArgument, std::string(key) + " is out of range");
+  return d;
+}
+
 double parseTime(const json& v, const char* key) {
-  if (v.is_number()) {
-    double d = v.get<double>();
-    if (!std::isfinite(d)) throw Error(Code::InvalidArgument, std::string(key) + " must be finite");
-    return d;
-  }
+  if (v.is_number()) return checkedTime(v.get<double>(), key);
   if (v.is_string()) {
     std::string s = v.get<std::string>();
-    if (s.size() > 2 && s.substr(s.size() - 2) == "ms") return std::stod(s.substr(0, s.size() - 2)) / 1000.0;
+    if (s.size() > 2 && s.substr(s.size() - 2) == "ms") {
+      // strtod, not stod: no exceptions, and the whole number must parse.
+      std::string n = s.substr(0, s.size() - 2);
+      char* end = nullptr;
+      double ms = std::strtod(n.c_str(), &end);
+      if (n.empty() || !end || *end || std::isspace(static_cast<unsigned char>(n[0])))
+        throw Error(Code::InvalidArgument, std::string(key) + ": '" + s + "' is not a time (seconds, \"1:02.5\" or \"1500ms\")");
+      return checkedTime(ms / 1000.0, key);
+    }
     int64_t us = 0;
     if (av_parse_time(&us, s.c_str(), 1) < 0)
       throw Error(Code::InvalidArgument, std::string(key) + ": '" + s + "' is not a time (seconds, \"1:02.5\" or \"1500ms\")");
-    return static_cast<double>(us) / 1e6;
+    return checkedTime(static_cast<double>(us) / 1e6, key);
   }
   throw Error(Code::InvalidArgument, std::string(key) + " must be seconds or a time string");
+}
+
+std::optional<int> optInt(const json& o, const char* key, int lo, int hi) {
+  auto v = optional<int64_t>(o, key);
+  if (!v) return std::nullopt;
+  if (*v < lo || *v > hi)
+    throw Error(Code::InvalidArgument, std::string(key) + " must be between " + std::to_string(lo) + " and " + std::to_string(hi));
+  return static_cast<int>(*v);
+}
+
+std::optional<double> optNumber(const json& o, const char* key, double lo, double hi) {
+  auto v = optional<double>(o, key);
+  if (!v) return std::nullopt;
+  if (*v < lo || *v > hi)
+    throw Error(Code::InvalidArgument, std::string(key) + " must be between " + fmtDouble(lo) + " and " + fmtDouble(hi));
+  return v;
 }
 
 std::optional<double> optTime(const json& o, const char* key) {
@@ -157,6 +189,7 @@ int MemorySource::read(uint8_t* buf, int size) {
 }
 int64_t MemorySource::seek(int64_t offset, int whence) {
   int64_t base = whence == SEEK_SET ? 0 : whence == SEEK_CUR ? static_cast<int64_t>(pos_) : static_cast<int64_t>(size_);
+  if (offset > INT64_MAX / 2 || offset < INT64_MIN / 2) return -1;
   int64_t to = base + offset;
   if (to < 0) return -1;
   pos_ = static_cast<size_t>(to);
@@ -327,6 +360,7 @@ static int64_t seekMemory(void* o, int64_t offset, int whence) {
   if (whence & AVSEEK_SIZE) return static_cast<int64_t>(op->mem.size());
   whence &= ~AVSEEK_FORCE;
   int64_t base = whence == SEEK_SET ? 0 : whence == SEEK_CUR ? static_cast<int64_t>(op->pos) : static_cast<int64_t>(op->mem.size());
+  if (offset > INT64_MAX / 2 || offset < INT64_MIN / 2) return AVERROR(EINVAL);
   int64_t to = base + offset;
   if (to < 0) return AVERROR(EINVAL);
   op->pos = static_cast<size_t>(to);
@@ -684,6 +718,9 @@ Graph buildGraph(Job& job, const std::string& srcName, const std::string& srcArg
 }
 
 std::string videoSourceArgs(const AVCodecContext* dec, AVRational tb) {
+  if (dec->width <= 0 || dec->height <= 0 || dec->pix_fmt == AV_PIX_FMT_NONE)
+    throw Error(Code::InvalidInput, "the video has no size or pixel format");
+  if (tb.num <= 0 || tb.den <= 0) tb = AVRational{1, 90000};
   AVRational sar = dec->sample_aspect_ratio.num > 0 ? dec->sample_aspect_ratio : AVRational{1, 1};
   std::string args = "video_size=" + std::to_string(dec->width) + "x" + std::to_string(dec->height) +
                      ":pix_fmt=" + std::to_string(dec->pix_fmt) + ":time_base=" + std::to_string(tb.num) + "/" +
@@ -694,6 +731,10 @@ std::string videoSourceArgs(const AVCodecContext* dec, AVRational tb) {
 }
 
 std::string audioSourceArgs(AVCodecContext* dec, AVRational tb) {
+  const char* sampleFmt = av_get_sample_fmt_name(dec->sample_fmt);
+  if (!sampleFmt || dec->sample_rate <= 0 || dec->ch_layout.nb_channels <= 0)
+    throw Error(Code::InvalidInput, "the audio has no sample rate, channels or sample format");
+  if (tb.num <= 0 || tb.den <= 0) tb = AVRational{1, dec->sample_rate};
   if (dec->ch_layout.order == AV_CHANNEL_ORDER_UNSPEC) {
     int n = dec->ch_layout.nb_channels;
     av_channel_layout_uninit(&dec->ch_layout);
@@ -702,7 +743,7 @@ std::string audioSourceArgs(AVCodecContext* dec, AVRational tb) {
   char layout[128] = {0};
   av_channel_layout_describe(&dec->ch_layout, layout, sizeof layout);
   return "time_base=" + std::to_string(tb.num) + "/" + std::to_string(tb.den) + ":sample_rate=" + std::to_string(dec->sample_rate) +
-         ":sample_fmt=" + av_get_sample_fmt_name(dec->sample_fmt) + ":channel_layout=" + layout;
+         ":sample_fmt=" + sampleFmt + ":channel_layout=" + layout;
 }
 
 std::string rotationFilter(int rot) {

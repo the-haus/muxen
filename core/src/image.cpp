@@ -9,16 +9,20 @@ namespace {
 struct Size { int w, h; };
 
 Size fitSize(int sw, int sh, const json& o) {
-  auto w = o.contains("width") && !o["width"].is_null() ? std::optional<int>(o["width"].get<int>()) : std::nullopt;
-  auto h = o.contains("height") && !o["height"].is_null() ? std::optional<int>(o["height"].get<int>()) : std::nullopt;
-  int maxW = opt<int>(o, "maxWidth", opt<int>(o, "maxSize", 0));
-  int maxH = opt<int>(o, "maxHeight", opt<int>(o, "maxSize", 0));
+  auto w = optInt(o, "width", 1, kMaxDimension);
+  auto h = optInt(o, "height", 1, kMaxDimension);
+  int maxSize = optInt(o, "maxSize", 0, INT32_MAX).value_or(0);
+  int maxW = optInt(o, "maxWidth", 0, INT32_MAX).value_or(maxSize);
+  int maxH = optInt(o, "maxHeight", 0, INT32_MAX).value_or(maxSize);
   std::string fit = opt<std::string>(o, "fit", "inside");
+  // Rounded and kept within [1, kMaxDimension]: an extreme aspect ratio can
+  // push the other side past it.
+  auto side = [](double v) { return static_cast<int>(std::clamp(std::round(v), 1.0, static_cast<double>(kMaxDimension))); };
   double W = sw, H = sh;
   if (w && h) {
     if (fit == "inside") {
       double s = std::min(*w / W, *h / H);
-      return {std::max(1, static_cast<int>(std::lround(W * s))), std::max(1, static_cast<int>(std::lround(H * s)))};
+      return {side(W * s), side(H * s)};
     }
     return {*w, *h};
   }
@@ -27,7 +31,7 @@ Size fitSize(int sw, int sh, const json& o) {
   double s = 1;
   if (maxW > 0 && W > maxW) s = std::min(s, maxW / W);
   if (maxH > 0 && H > maxH) s = std::min(s, maxH / H);
-  return {std::max(1, static_cast<int>(std::lround(W * s))), std::max(1, static_cast<int>(std::lround(H * s)))};
+  return {side(W * s), side(H * s)};
 }
 
 struct ImageCodec {
@@ -55,6 +59,7 @@ ImageCodec imageCodec(const std::string& format, bool alpha) {
 static std::vector<uint8_t> encodeImage(Job& job, AVFrame* f, const ImageCodec& ic, int quality) {
   if (!ic.codec) throw Error(Code::Unsupported, std::string("this build has no ") + ic.format + " encoder");
   CodecPtr c(avcodec_alloc_context3(ic.codec));
+  if (!c) throw Error(Code::Internal, "out of memory");
   c->width = f->width;
   c->height = f->height;
   c->pix_fmt = static_cast<AVPixelFormat>(f->format);
@@ -124,14 +129,15 @@ Result thumbnail(Job& job, const Input& input, const std::string& options) {
   if (!exact) dec->skip_frame = AVDISCARD_NONKEY;
 
   if (!cover && at > 0) {
-    int64_t ts = static_cast<int64_t>((base + at) * AV_TIME_BASE);
+    int64_t ts = secondsToAv(base + at);
     avformat_seek_file(in.fmt, -1, INT64_MIN, ts, ts, 0);
   }
 
   int rot = autoRotate && !cover ? InputFile::rotation(st) : 0;
   int sw = dec->width, sh = dec->height;
+  if (sw <= 0 || sh <= 0) throw Error(Code::InvalidInput, "the video has no size");
   AVRational sar = av_guess_sample_aspect_ratio(in.fmt, st, nullptr);
-  if (sar.num > 0 && sar.den > 0 && sar.num != sar.den) sw = static_cast<int>(std::lround(sw * av_q2d(sar)));
+  sw = displayWidth(sw, sar);
   if (rot == 90 || rot == 270) std::swap(sw, sh);
   Size size = fitSize(sw, sh, o);
   const AVPixFmtDescriptor* pd = av_pix_fmt_desc_get(dec->pix_fmt);

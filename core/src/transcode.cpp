@@ -99,17 +99,6 @@ std::string lower(std::string s) {
   return s;
 }
 
-template <typename T>
-std::optional<T> optional(const json& o, const char* key) {
-  auto it = o.find(key);
-  if (it == o.end() || it->is_null()) return std::nullopt;
-  try {
-    return it->get<T>();
-  } catch (const std::exception&) {
-    throw Error(Code::InvalidArgument, std::string("option '") + key + "' has the wrong type");
-  }
-}
-
 Options parse(const json& o, size_t inputCount) {
   Options opt;
   opt.format = opt.format.empty() ? ffb::opt<std::string>(o, "format", "") : opt.format;
@@ -125,23 +114,27 @@ Options parse(const json& o, size_t inputCount) {
       opt.video.encoder = ffb::opt<std::string>(j, "encoder", "");
       opt.video.hardware = ffb::opt<std::string>(j, "hardware", "prefer");
       opt.video.quality = optional<int>(j, "quality");
-      opt.video.crf = optional<int>(j, "crf");
+      opt.video.crf = optInt(j, "crf", 0, 63);
       opt.video.bitrate = optional<int64_t>(j, "bitrate");
       opt.video.maxBitrate = optional<int64_t>(j, "maxBitrate");
+      if (opt.video.bitrate && (*opt.video.bitrate < 1 || *opt.video.bitrate > 1000000000))
+        throw Error(Code::InvalidArgument, "video.bitrate must be between 1 and 1e9");
+      if (opt.video.maxBitrate && (*opt.video.maxBitrate < 1 || *opt.video.maxBitrate > 1000000000))
+        throw Error(Code::InvalidArgument, "video.maxBitrate must be between 1 and 1e9");
       opt.video.preset = ffb::opt<std::string>(j, "preset", "balanced");
-      opt.video.width = optional<int>(j, "width");
-      opt.video.height = optional<int>(j, "height");
-      opt.video.maxWidth = optional<int>(j, "maxWidth");
-      opt.video.maxHeight = optional<int>(j, "maxHeight");
-      if (auto ms = optional<int>(j, "maxSize")) {
+      opt.video.width = optInt(j, "width", 1, kMaxDimension);
+      opt.video.height = optInt(j, "height", 1, kMaxDimension);
+      opt.video.maxWidth = optInt(j, "maxWidth", 1, INT32_MAX);
+      opt.video.maxHeight = optInt(j, "maxHeight", 1, INT32_MAX);
+      if (auto ms = optInt(j, "maxSize", 1, INT32_MAX)) {
         if (!opt.video.maxWidth) opt.video.maxWidth = *ms;
         if (!opt.video.maxHeight) opt.video.maxHeight = *ms;
       }
       opt.video.fit = ffb::opt<std::string>(j, "fit", "inside");
-      opt.video.fps = optional<double>(j, "fps");
-      opt.video.maxFps = optional<double>(j, "maxFps");
+      opt.video.fps = optNumber(j, "fps", 1e-3, 1000);
+      opt.video.maxFps = optNumber(j, "maxFps", 1e-3, 1000);
       opt.video.pixelFormat = ffb::opt<std::string>(j, "pixelFormat", "");
-      opt.video.keyframeInterval = ffb::opt<double>(j, "keyframeInterval", 2.0);
+      opt.video.keyframeInterval = optNumber(j, "keyframeInterval", 0, 3600).value_or(2.0);
       opt.video.profile = ffb::opt<std::string>(j, "profile", "");
       opt.video.filter = ffb::opt<std::string>(j, "filter", "");
       opt.video.autoRotate = ffb::opt<bool>(j, "autoRotate", true);
@@ -158,8 +151,10 @@ Options parse(const json& o, size_t inputCount) {
       opt.audio.codec = lower(ffb::opt<std::string>(j, "codec", ""));
       opt.audio.encoder = ffb::opt<std::string>(j, "encoder", "");
       opt.audio.bitrate = optional<int64_t>(j, "bitrate");
-      opt.audio.sampleRate = optional<int>(j, "sampleRate");
-      opt.audio.channels = optional<int>(j, "channels");
+      if (opt.audio.bitrate && (*opt.audio.bitrate < 1 || *opt.audio.bitrate > 10000000))
+        throw Error(Code::InvalidArgument, "audio.bitrate must be between 1 and 1e7");
+      opt.audio.sampleRate = optInt(j, "sampleRate", 1, 768000);
+      opt.audio.channels = optInt(j, "channels", 1, 64);
       opt.audio.volume = optional<double>(j, "volume");
       opt.audio.normalize = ffb::opt<bool>(j, "normalize", false);
       opt.audio.filter = ffb::opt<std::string>(j, "filter", "");
@@ -199,8 +194,8 @@ Options parse(const json& o, size_t inputCount) {
   if (o.contains("limits") && o["limits"].is_object()) {
     const json& l = o["limits"];
     opt.limits.maxDuration = optTime(l, "maxDuration");
-    opt.limits.maxWidth = optional<int>(l, "maxWidth");
-    opt.limits.maxHeight = optional<int>(l, "maxHeight");
+    opt.limits.maxWidth = optInt(l, "maxWidth", 1, INT32_MAX);
+    opt.limits.maxHeight = optInt(l, "maxHeight", 1, INT32_MAX);
     opt.limits.maxPixels = optional<int64_t>(l, "maxPixels");
     opt.limits.maxOutputBytes = optional<int64_t>(l, "maxOutputBytes");
   }
@@ -602,7 +597,7 @@ void applyRateControl(AVCodecContext* c, const VideoOpts& v, AVDictionary** dict
   }
   if (v.maxBitrate) {
     c->rc_max_rate = *v.maxBitrate;
-    c->rc_buffer_size = static_cast<int>(*v.maxBitrate * 2);
+    c->rc_buffer_size = static_cast<int>(std::min<int64_t>(*v.maxBitrate * 2, INT32_MAX));
   }
 }
 
@@ -644,7 +639,7 @@ void Engine::openVideoEncoder(InputFile& in, AVStream* ist) {
   int rot = v.autoRotate ? InputFile::rotation(ist) : 0;
   AVRational sar = av_guess_sample_aspect_ratio(in.fmt, ist, nullptr);
   int sw = ist->codecpar->width, sh = ist->codecpar->height;
-  if (sar.num > 0 && sar.den > 0 && sar.num != sar.den) sw = static_cast<int>(std::lround(sw * av_q2d(sar)));
+  sw = displayWidth(sw, sar);
   if (rot == 90 || rot == 270) std::swap(sw, sh);
   if (sw <= 0 || sh <= 0) throw Error(Code::InvalidInput, "the video has no size");
 
@@ -1088,7 +1083,7 @@ void Engine::runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const S
     for (auto& [i, ost] : subtitleCopies_) { (void)ost; subIn.push_back(fmt->streams[i]); }
 
   if (seg.start && *seg.start > 0) {
-    int64_t ts = static_cast<int64_t>(cut * AV_TIME_BASE);
+    int64_t ts = secondsToAv(cut);
     JobScope scope(job_);
     if (avformat_seek_file(fmt, -1, INT64_MIN, ts, ts, 0) < 0) {
       // Unseekable input: decode from the start; the trim filter discards.
@@ -1195,17 +1190,17 @@ void Engine::runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const S
         // A copied video must start on a keyframe.
       } else {
         if (isV) { copyVideoStarted = true; video_.frames++; }
-        int64_t shift = av_rescale_q(static_cast<int64_t>(cut * AV_TIME_BASE), AV_TIME_BASE_Q, st->time_base);
+        int64_t shift = av_rescale_q(secondsToAv(cut), AV_TIME_BASE_Q, st->time_base);
         if (pkt->pts != AV_NOPTS_VALUE) pkt->pts -= shift;
         if (pkt->dts != AV_NOPTS_VALUE) pkt->dts -= shift;
         double end = toSeconds((pkt->pts != AV_NOPTS_VALUE ? pkt->pts : 0) + pkt->duration, st->time_base);
-        if (std::isfinite(end)) segmentEndUs_ = std::max(segmentEndUs_, static_cast<int64_t>(end * AV_TIME_BASE) + offsetUs);
+        if (std::isfinite(end)) segmentEndUs_ = std::max(segmentEndUs_, secondsToAv(end) + offsetUs);
         write(pkt, isV ? video_.st : audio_.st, st->time_base);
       }
     } else {
       for (size_t i = 0; i < subtitleCopies_.size(); i++) {
         if (subtitleCopies_[i].first == pkt->stream_index && index == 0) {
-          int64_t shift = av_rescale_q(static_cast<int64_t>(cut * AV_TIME_BASE), AV_TIME_BASE_Q, st->time_base);
+          int64_t shift = av_rescale_q(secondsToAv(cut), AV_TIME_BASE_Q, st->time_base);
           if (pkt->pts != AV_NOPTS_VALUE) pkt->pts -= shift;
           if (pkt->dts != AV_NOPTS_VALUE) pkt->dts -= shift;
           if (pkt->pts == AV_NOPTS_VALUE || pkt->pts >= 0) write(pkt, subtitleCopies_[i].second, st->time_base);

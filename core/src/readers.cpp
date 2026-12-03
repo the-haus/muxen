@@ -22,7 +22,7 @@ class StreamReader : public Reader {
     end_ = optTime(o, "end");
     if (auto d = optTime(o, "duration")) end_ = start_.value_or(0) + *d;
     if (start_ && *start_ > 0) {
-      int64_t ts = static_cast<int64_t>((base_ + *start_) * AV_TIME_BASE);
+      int64_t ts = secondsToAv(base_ + *start_);
       avformat_seek_file(in_.fmt, -1, INT64_MIN, ts, ts, 0);
     }
   }
@@ -122,19 +122,22 @@ class FrameReader final : public StreamReader {
     std::string pf = opt<std::string>(o, "pixelFormat", "rgba");
     pix_ = av_get_pix_fmt(pf.c_str());
     if (pix_ == AV_PIX_FMT_NONE) throw Error(Code::InvalidArgument, "unknown pixelFormat '" + pf + "'");
-    fps_ = o.contains("fps") && !o["fps"].is_null() ? std::optional<double>(o["fps"].get<double>()) : std::nullopt;
+    fps_ = optNumber(o, "fps", 1e-3, 1000);
     if (opt<bool>(o, "keyframesOnly", false)) dec_->skip_frame = AVDISCARD_NONKEY;
     int rot = opt<bool>(o, "autoRotate", true) ? InputFile::rotation(st_) : 0;
     rotation_ = rot;
     int sw = dec_->width, sh = dec_->height;
+    if (sw <= 0 || sh <= 0) throw Error(Code::InvalidInput, "the video has no size");
     AVRational sar = av_guess_sample_aspect_ratio(in_.fmt, st_, nullptr);
-    if (sar.num > 0 && sar.den > 0 && sar.num != sar.den) sw = static_cast<int>(std::lround(sw * av_q2d(sar)));
+    sw = displayWidth(sw, sar);
     if (rot == 90 || rot == 270) std::swap(sw, sh);
     double w = sw, h = sh;
-    auto W = o.contains("width") && !o["width"].is_null() ? o["width"].get<int>() : 0;
-    auto H = o.contains("height") && !o["height"].is_null() ? o["height"].get<int>() : 0;
-    int maxW = opt<int>(o, "maxWidth", opt<int>(o, "maxSize", 0));
-    int maxH = opt<int>(o, "maxHeight", opt<int>(o, "maxSize", 0));
+    // 0 means "not given", as before.
+    int W = optInt(o, "width", 0, kMaxDimension).value_or(0);
+    int H = optInt(o, "height", 0, kMaxDimension).value_or(0);
+    int maxSize = optInt(o, "maxSize", 0, INT32_MAX).value_or(0);
+    int maxW = optInt(o, "maxWidth", 0, INT32_MAX).value_or(maxSize);
+    int maxH = optInt(o, "maxHeight", 0, INT32_MAX).value_or(maxSize);
     fit_ = opt<std::string>(o, "fit", "inside");
     if (W && H) {
       if (fit_ == "inside") { double s = std::min(W / w, H / h); w *= s; h *= s; }
@@ -144,8 +147,9 @@ class FrameReader final : public StreamReader {
     double s = 1;
     if (maxW > 0 && w > maxW) s = std::min(s, maxW / w);
     if (maxH > 0 && h > maxH) s = std::min(s, maxH / h);
-    width_ = std::max(1, static_cast<int>(std::lround(w * s)));
-    height_ = std::max(1, static_cast<int>(std::lround(h * s)));
+    // An extreme aspect ratio can still scale one side past the maximum.
+    width_ = static_cast<int>(std::clamp(std::round(w * s), 1.0, static_cast<double>(kMaxDimension)));
+    height_ = static_cast<int>(std::clamp(std::round(h * s), 1.0, static_cast<double>(kMaxDimension)));
     const AVPixFmtDescriptor* d = av_pix_fmt_desc_get(pix_);
     if (d && (d->log2_chroma_w || d->log2_chroma_h)) { width_ += width_ & 1; height_ += height_ & 1; }
     AVRational fr = av_guess_frame_rate(in_.fmt, st_, nullptr);
@@ -213,15 +217,14 @@ class FrameReader final : public StreamReader {
 class SampleReader final : public StreamReader {
  public:
   SampleReader(Job& job, const Input& input, const json& o) : StreamReader(job, input, AVMEDIA_TYPE_AUDIO, o) {
-    rate_ = opt<int>(o, "sampleRate", dec_->sample_rate > 0 ? dec_->sample_rate : 48000);
-    channels_ = opt<int>(o, "channels", dec_->ch_layout.nb_channels > 0 ? dec_->ch_layout.nb_channels : 2);
-    if (channels_ < 1 || channels_ > 16) throw Error(Code::InvalidArgument, "channels must be 1–16");
+    rate_ = optInt(o, "sampleRate", 1, 768000).value_or(dec_->sample_rate > 0 && dec_->sample_rate <= 768000 ? dec_->sample_rate : 48000);
+    channels_ = optInt(o, "channels", 1, 16).value_or(dec_->ch_layout.nb_channels > 0 && dec_->ch_layout.nb_channels <= 16 ? dec_->ch_layout.nb_channels : 2);
     std::string fmt = opt<std::string>(o, "format", "f32");
     if (fmt == "f32" || fmt == "f32le" || fmt == "float") { sf_ = AV_SAMPLE_FMT_FLT; fmtName_ = "f32"; }
     else if (fmt == "s16" || fmt == "s16le") { sf_ = AV_SAMPLE_FMT_S16; fmtName_ = "s16"; }
     else throw Error(Code::InvalidArgument, "format must be f32 or s16");
-    chunk_ = opt<int>(o, "chunkSize", 0);
-    if (chunk_ < 0) throw Error(Code::InvalidArgument, "chunkSize must be ≥ 0");
+    // A chunk is held whole in memory: 2^20 samples is 22 s at 48 kHz.
+    chunk_ = optInt(o, "chunkSize", 0, 1 << 20).value_or(0);
   }
 
   std::string info() override {
@@ -259,9 +262,10 @@ class SampleReader final : public StreamReader {
     out.samples = f->nb_samples;
     out.channels = f->ch_layout.nb_channels;
     out.sampleRate = f->sample_rate;
-    out.duration = static_cast<double>(f->nb_samples) / f->sample_rate;
+    out.duration = f->sample_rate > 0 ? static_cast<double>(f->nb_samples) / f->sample_rate : 0;
     out.format = fmtName_;
     int size = av_samples_get_buffer_size(nullptr, out.channels, f->nb_samples, static_cast<AVSampleFormat>(f->format), 1);
+    if (size < 0) check(job_, size, Code::Internal, "sample buffer size");
     out.data.assign(f->data[0], f->data[0] + size);
     out.planes = {0};
     return out;

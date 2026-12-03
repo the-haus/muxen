@@ -10,11 +10,11 @@
   ],
   "homepage": "https://muxen.dev",
   "bugs": {
-    "url": "https://github.com/muxen-dev/muxen/issues"
+    "url": "https://github.com/the-haus/muxen/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/muxen-dev/muxen.git",
+    "url": "git+https://github.com/the-haus/muxen.git",
     "directory": "packages/node/npm/darwin-x64"
   },
   "license": "LGPL-2.1-or-later",

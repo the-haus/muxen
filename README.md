@@ -10,7 +10,7 @@ Probe, transcode, trim, join, thumbnails, waveforms and raw frames and samples,
 in-process and multi-threaded, with the device's hardware encoders where it
 has them. No `ffmpeg` binary, no command lines, no temp files.
 
-[![CI](https://github.com/muxen-dev/muxen/actions/workflows/ci.yml/badge.svg)](https://github.com/muxen-dev/muxen/actions/workflows/ci.yml) · [muxen.dev](https://muxen.dev)
+[![CI](https://github.com/the-haus/muxen/actions/workflows/ci.yml/badge.svg)](https://github.com/the-haus/muxen/actions/workflows/ci.yml) · [muxen.dev](https://muxen.dev)
 
 <sub>FFmpeg 9.1 · C++ core · Node-API · WebAssembly (threads + SIMD) · Nitro Modules (iOS, Android) · LGPL</sub>
 

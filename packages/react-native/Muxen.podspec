@@ -10,7 +10,7 @@ Pod::Spec.new do |s|
   s.license      = package["license"]
   s.authors      = "Muxen contributors"
   s.platforms    = { :ios => "15.1" }
-  s.source       = { :git => "https://github.com/muxen-dev/muxen.git", :tag => "v#{s.version}" }
+  s.source       = { :git => "https://github.com/the-haus/muxen.git", :tag => "v#{s.version}" }
 
   # The HybridObject; the core, FFmpeg and its codecs come prebuilt.
   s.source_files = ["cpp/**/*.{hpp,cpp}"]

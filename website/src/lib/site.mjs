@@ -9,7 +9,7 @@ export function baseUrl() {
 /** A site path ("start/node/") under the base. */
 export const href = (path) => baseUrl() + path.replace(/^\//, "");
 
-export const REPO = "https://github.com/muxen-dev/muxen";
+export const REPO = "https://github.com/the-haus/muxen";
 
 /** Top navigation: label, target, and the path prefixes that make it current. */
 export const NAV = [

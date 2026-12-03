@@ -12,7 +12,7 @@ columns of each pair: Muxen in colour, the other in grey.
 
 The Node.js addon against the `ffmpeg`/`ffprobe` CLI (Homebrew FFmpeg 9.1, spawned per job, as wrappers like
 fluent-ffmpeg do), M-series Mac, median of 9
-([`bench/node.mjs`](https://github.com/muxen-dev/muxen/blob/main/bench/node.mjs)):
+([`bench/node.mjs`](https://github.com/the-haus/muxen/blob/main/bench/node.mjs)):
 
 <BenchTable table="node" />
 
@@ -23,7 +23,7 @@ and encoding overlap.
 
 The WebAssembly engine against [ffmpeg.wasm](https://github.com/ffmpegwasm/ffmpeg.wasm) 0.12.10 (FFmpeg 5.1), same 5 s
 720p clip, same page, Chromium on an M-series Mac, median of 5
-([`bench/web`](https://github.com/muxen-dev/muxen/tree/main/bench/web)). ffmpeg.wasm's threaded core gets
+([`bench/web`](https://github.com/the-haus/muxen/tree/main/bench/web)). ffmpeg.wasm's threaded core gets
 explicit `-threads`, without which its video encodes never finish; its file-system copy in and out is counted, as an
 app has to do it.
 
@@ -35,7 +35,7 @@ FFmpeg asks for them.
 ## What each job does
 
 Every Node.js job runs once through the bindings and once through the CLI doing the same work
-([`bench/jobs.mjs`](https://github.com/muxen-dev/muxen/blob/main/bench/jobs.mjs)). The CLI writes to
+([`bench/jobs.mjs`](https://github.com/the-haus/muxen/blob/main/bench/jobs.mjs)). The CLI writes to
 `/dev/null` with a fragmented MP4 so it does no extra work.
 
 | Job | Bindings | CLI |

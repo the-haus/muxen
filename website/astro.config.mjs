@@ -27,8 +27,8 @@ export default defineConfig({
       description:
         "One FFmpeg API for web, React Native and Node. Muxen gives you one typed TypeScript API over FFmpeg for Node.js, browsers (WebAssembly) and React Native.",
       favicon: "/favicon.svg",
-      social: [{ icon: "github", label: "GitHub", href: "https://github.com/muxen-dev/muxen" }],
-      editLink: { baseUrl: "https://github.com/muxen-dev/muxen/edit/main/website/" },
+      social: [{ icon: "github", label: "GitHub", href: "https://github.com/the-haus/muxen" }],
+      editLink: { baseUrl: "https://github.com/the-haus/muxen/edit/main/website/" },
       lastUpdated: false,
       customCss: ["./src/styles/theme.css"],
       // Starlight is the engine (routing, sidebar, Pagefind search, table of contents,

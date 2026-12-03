@@ -52,6 +52,33 @@ function boxOrder(data: Uint8Array): string[] {
   return out;
 }
 
+/** When the picture first turns white, and when the sound first turns loud: the sync fixtures flash and click together. */
+async function flashAndClick(api: Api, input: InputSource) {
+  let flash: number | null = null, click: number | null = null;
+  for await (const f of api.frames(input, { pixelFormat: "gray", width: 16 })) {
+    if (f.data[100]! > 128) { flash = f.time; break; }
+  }
+  for await (const c of api.samples(input, { channels: 1 })) {
+    for (let i = 0; i < c.samples; i++) if (Math.abs(c.data[i]!) > 0.3) { click = c.time + i / c.sampleRate; break; }
+    if (click !== null) break;
+  }
+  return { flash: flash!, click: click! };
+}
+
+/** Which corner of the first frame the red box of the rotation fixtures is in. */
+async function redCorner(api: Api, input: InputSource) {
+  for await (const f of api.frames(input, { pixelFormat: "rgb24" })) {
+    const W = f.width, H = f.height;
+    const red = (x: number, y: number) => {
+      const o = (y * W + x) * 3;
+      return f.data[o]! > 150 && f.data[o + 1]! < 80 && f.data[o + 2]! < 80;
+    };
+    const q = { tl: red(2, 2), tr: red(W - 3, 2), bl: red(2, H - 3), br: red(W - 3, H - 3) };
+    return { width: W, height: H, corner: Object.entries(q).filter(([, v]) => v).map(([k]) => k).join(",") };
+  }
+  return null;
+}
+
 export function conformance(api: Api, h: Harness) {
   const { describe, it, expect, fixture, bytes } = h;
   const run = (name: string, fn: () => Promise<void>, timeout = 60_000) => (h.skip?.has(name) ? undefined : it(name, fn, timeout));
@@ -307,6 +334,201 @@ export function conformance(api: Api, h: Harness) {
         total += c.samples;
       }
       expect(total).toBe(24000);
+    });
+  });
+
+  describe("edge cases", () => {
+    const small = { codec: "h264", preset: "fastest" } as const;
+
+    run("keeps surround: 5.1 AAC and 7.1 Opus; MP3 downmixes", async () => {
+      const aac = await api.transcode(fixture("surround-51.m4a"), { format: "m4a", audio: { codec: "aac" } });
+      expect(aac.audio?.channels).toBe(6);
+      const opus = await api.transcode(fixture("surround-71.flac"), { format: "opus" });
+      expect(opus.audio?.channels).toBe(8);
+      expect((await api.probe(opus.data!)).audio?.channels).toBe(8);
+      const mp3 = await api.transcode(fixture("surround-51.m4a"), { format: "mp3" });
+      expect(mp3.audio?.channels).toBe(2);
+    });
+    run("takes any sample format and rate; Opus plays at 48 kHz", async () => {
+      for (const [name, seconds] of [["mono-u8-8k.wav", 1], ["mono-s32-22k.wav", 0.5], ["mono-dbl-96k.wav", 0.1]] as const) {
+        for (const format of ["opus", "m4a", "mp3", "flac"] as const) {
+          const r = await api.transcode(fixture(name), { format });
+          const back = await api.probe(r.data!);
+          expect(back.audio?.channels, `${name} → ${format}`).toBe(1);
+          expect(back.duration!, `${name} → ${format}`).toBeGreaterThan(seconds * 0.95);
+          if (format === "opus") expect(r.audio?.sampleRate).toBe(48000);
+        }
+      }
+    }, 120_000);
+    run("keeps sound and picture in sync: MPEG-TS start times, late audio, trims", async () => {
+      for (const [name, opts] of [["sync.ts", {}], ["late-audio.mkv", {}], ["late-audio.mkv", { start: 0.2 }], ["sync.ts", { start: 0.5, format: "webm" }]] as const) {
+        const r = await api.transcode(fixture(name), { video: { maxSize: 160, preset: "fastest" }, ...opts });
+        const { flash, click } = await flashAndClick(api, r.data!);
+        expect(Math.abs(click - flash), `${name} ${JSON.stringify(opts)}`).toBeLessThan(0.045);
+      }
+    }, 120_000);
+    run("turns rotated video upright, also when trimmed", async () => {
+      for (const [r, corner] of [[90, "tr"], [180, "br"], [270, "bl"]] as const) {
+        const out = await api.transcode(fixture(`rotated-${r}.mp4`), { start: 0.5, video: small });
+        expect(await redCorner(api, out.data!), `${r}°`).toEqual({ width: r === 180 ? 160 : 90, height: r === 180 ? 90 : 160, corner });
+        expect((await api.probe(out.data!)).video?.rotation).toBe(0);
+        const thumb = await api.thumbnail(fixture(`rotated-${r}.mp4`));
+        expect(thumb.width).toBe(r === 180 ? 160 : 90);
+      }
+    });
+    run("squares anamorphic pixels", async () => {
+      const r = await api.transcode(fixture("anamorphic.mkv"), { video: small });
+      expect([r.video?.width, r.video?.height]).toEqual([320, 180]);
+      expect((await api.probe(r.data!)).video?.sampleAspectRatio).toBe("1:1");
+      const c = await api.transcode(fixture("anamorphic.mkv"), { video: { ...small, width: 160, height: 160, fit: "contain" } });
+      expect((await api.probe(c.data!)).video?.sampleAspectRatio).toBe("1:1");
+    });
+    run("maps HDR10 to SDR, 10-bit and 4:4:4 to 8-bit 4:2:0, interlaced to progressive", async () => {
+      const hdr = await api.probe((await api.transcode(fixture("hdr10-hevc.mp4"), { duration: 0.3, video: { ...small, maxSize: 160 } })).data!);
+      expect(hdr.video?.hdr).toBeNull();
+      expect(hdr.video?.colorTransfer).toBe("bt709");
+      expect(hdr.video?.bitDepth).toBe(8);
+      const ten = await api.transcode(fixture("h264-10bit.mkv"), { video: small });
+      expect(ten.video?.pixelFormat).toBe("yuv420p");
+      const odd = await api.transcode(fixture("odd-641x359.mkv"), { video: small });
+      expect([odd.video?.width, odd.video?.height, odd.video?.pixelFormat]).toEqual([640, 358, "yuv420p"]);
+      const inter = await api.transcode(fixture("interlaced.mkv"), { video: small });
+      expect((await api.probe(inter.data!)).video?.fieldOrder).toBe("progressive");
+    });
+    run("caps a 240 fps source; keeps a single frame", async () => {
+      const r = await api.transcode(fixture("fps240.mp4"), { video: { ...small, maxFps: 30 } });
+      expect(r.video?.frames).toBe(30);
+      expect((await api.probe(r.data!)).video?.frameRate).toBeCloseTo(30, 1);
+      const one = await api.transcode(fixture("one-frame.mp4"), { video: small });
+      expect(one.video?.frames).toBe(1);
+      expect((await api.probe(one.data!)).video?.frames).toBe(1);
+    });
+    run("treats album art as a cover, not a video", async () => {
+      expect((await api.probe(fixture("cover.mp3"))).video).toBeNull();
+      const m4a = await api.transcode(fixture("cover.mp3"), { format: "m4a" });
+      expect(m4a.video).toBeNull();
+      const back = await api.probe(m4a.data!);
+      expect(back.streams.filter((s) => s.attachedPicture)).toHaveLength(1);
+      await rejectsWith(expect, api.transcode(fixture("cover.mp3"), { format: "mp4", video: { codec: "h264" } }), NoStreamError);
+      const t = await api.thumbnail(fixture("cover.mp3"));
+      expect([t.width, t.height]).toEqual([64, 64]);
+    });
+    run("converts subtitles and keeps chapters, trimmed", async () => {
+      const mkv = await api.transcode(fixture("subs.mp4"), { format: "mkv", subtitles: true, start: 1, video: small });
+      const back = await api.probe(mkv.data!);
+      expect(back.streams.find((s) => s.type === "subtitle")?.codec).toBe("subrip");
+      expect(back.chapters.map((c) => [c.title, c.start, c.end])).toEqual([["Two", 0, 1]]);
+      expect(back.format.tags.title).toBe("Chaptered");
+      const webm = await api.transcode(fixture("subs.mkv"), { format: "webm", subtitles: true, video: { preset: "fastest" } });
+      expect((await api.probe(webm.data!)).streams.find((s) => s.type === "subtitle")?.codec).toBe("webvtt");
+    });
+    run("seeks into an MPEG-TS whose first keyframe comes late", async () => {
+      const t = await api.thumbnail(fixture("late-keyframe.ts"), { at: 0.5, width: 32 });
+      expect(t.time!).toBeCloseTo(0.5, 2);
+      const keys: number[] = [];
+      for await (const f of api.frames(fixture("late-keyframe.ts"), { keyframesOnly: true, width: 16 })) keys.push(+f.time.toFixed(2));
+      expect(keys).toEqual([0.3, 1.3]);
+      const r = await api.transcode(fixture("late-keyframe.ts"), { start: 1, video: small });
+      expect(r.duration).toBeGreaterThan(1.1);
+    });
+    run("rejects ranges that keep nothing and malformed times", async () => {
+      await rejectsWith(expect, api.transcode(fixture("rotated-90.mp4"), { start: 10 }), InvalidArgumentError);
+      await rejectsWith(expect, api.transcode(fixture("rotated-90.mp4"), { start: 1, end: 1 }), InvalidArgumentError);
+      await rejectsWith(expect, api.transcode(fixture("rotated-90.mp4"), { duration: 0 }), InvalidArgumentError);
+      await rejectsWith(expect, api.transcode(fixture("rotated-90.mp4"), { start: -1 }), InvalidArgumentError);
+      await rejectsWith(expect, api.transcode(fixture("rotated-90.mp4"), { start: "xms" }), InvalidArgumentError);
+      await rejectsWith(expect, api.thumbnails(fixture("rotated-90.mp4"), { times: ["1:x"] }), InvalidArgumentError);
+      await rejectsWith(expect, api.waveform(fixture("stereo.wav"), { start: 2, end: 1 }), InvalidArgumentError);
+      let err: any;
+      try { for await (const _ of api.samples(fixture("stereo.wav"), { start: -1 })) break; } catch (e) { err = e; }
+      expect(err?.code).toBe(InvalidArgumentError);
+    });
+    run("joins inputs with and without video or audio", async () => {
+      const r = await api.concat([fixture("sine.mp3"), fixture("rotated-90.mp4"), fixture("cover.mp3")], {
+        video: { ...small, width: 90, height: 160, fit: "contain" },
+      });
+      const back = await api.probe(r.data!);
+      const total = (await api.probe(fixture("sine.mp3"))).duration! + 2 + 1;
+      expect(back.video?.duration!).toBeCloseTo(total, 0);
+      expect(back.audio?.duration!).toBeCloseTo(total, 0);
+      const audioOnly = await api.concat([fixture("mono-u8-8k.wav"), fixture("stereo.wav")], { format: "wav" });
+      expect(audioOnly.duration).toBeCloseTo(4, 1);
+      expect(audioOnly.video).toBeNull();
+    }, 120_000);
+    run("writes every container with its defaults", async () => {
+      const audio = ["m4a", "ogg", "opus", "mp3", "aac", "wav", "flac", "aiff", "caf"] as const;
+      const video = ["mp4", "mov", "webm", "mkv", "mpegts", "ivf", "gif", "apng", "webp"] as const;
+      for (const format of [...audio, ...video]) {
+        const isAudio = (audio as readonly string[]).includes(format);
+        let r;
+        try {
+          r = await api.transcode(fixture(isAudio ? "subs.mp4" : "rotated-90.mp4"), { format, duration: 1, video: isAudio ? undefined : { preset: "fastest" } });
+        } catch (e: any) {
+          // A build without the default encoder says so; nothing else may fail.
+          expect(e.code, `${format}: ${e.message}`).toBe(UnsupportedError);
+          continue;
+        }
+        expect(r.data!.length, format).toBeGreaterThan(100);
+        if (isAudio) expect(r.video, format).toBeNull();
+        if (format === "apng" || format === "webp") continue;  // these demuxers can't measure their files
+        const back = await api.probe(r.data!);
+        expect(back.duration!, format).toBeGreaterThan(0.9);
+        expect(back.duration!, format).toBeLessThan(1.1);
+        if (!isAudio) expect([back.video?.width, back.video?.height], format).toEqual([90, 160]);
+      }
+    }, 180_000);
+    run("thumbnails: the frame on screen, the last frame at the end, times in the order given", async () => {
+      const on = await api.thumbnail(fixture("sync.ts"), { at: 1.04, width: 32 });
+      expect(on.time!).toBeCloseTo(1.0213, 3);
+      const last = await api.thumbnail(fixture("rotated-90.mp4"), { at: 2, width: 32 });
+      expect(last.time!).toBeCloseTo(1.9, 2);
+      const ts = await api.thumbnails(fixture("rotated-90.mp4"), { times: [1.5, 0.5, "0:01", 99], width: 32 });
+      expect(ts.map((t) => +t.time!.toFixed(3))).toEqual([1.5, 0.5, 1, 1.9]);
+      const still = await api.thumbnail(fixture("still.jpg"), { at: 5, maxSize: 64 });
+      expect(still.time).toBe(0);
+    });
+    run("frames: every pixel format tightly packed at an odd size", async () => {
+      const half = (n: number) => Math.ceil(n / 2);
+      const layouts: Record<string, (w: number, h: number) => number[]> = {
+        rgba: (w, h) => [w * h * 4], rgb24: (w, h) => [w * h * 3], gray: (w, h) => [w * h],
+        yuv420p: (w, h) => [w * h, half(w) * half(h), half(w) * half(h)],
+        nv12: (w, h) => [w * h, half(w) * 2 * half(h)],
+        yuv444p: (w, h) => [w * h, w * h, w * h],
+        yuva420p: (w, h) => [w * h, half(w) * half(h), half(w) * half(h), w * h],
+      };
+      for (const [pixelFormat, sizes] of Object.entries(layouts)) {
+        for await (const f of api.frames(fixture("odd-641x359.mkv"), { pixelFormat })) {
+          expect([f.width, f.height, f.pixelFormat]).toEqual([641, 359, pixelFormat]);
+          const planes = sizes(641, 359);
+          expect(f.planes).toEqual(planes.map((_, i) => planes.slice(0, i).reduce((a, b) => a + b, 0)));
+          expect(f.data.length).toBe(planes.reduce((a, b) => a + b, 0));
+          break;
+        }
+      }
+    });
+    run("frames: a rate on variable-rate input, start and end", async () => {
+      const times: number[] = [];
+      for await (const f of api.frames(fixture("vfr.mkv"), { fps: 2, end: 4, width: 16 })) times.push(+f.time.toFixed(2));
+      expect(times).toEqual([0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5]);
+      const cut: number[] = [];
+      for await (const f of api.frames(fixture("rotated-90.mp4"), { start: 1, end: 1.25, width: 16 })) cut.push(+f.time.toFixed(2));
+      expect(cut).toEqual([1, 1.1, 1.2]);
+    });
+    run("samples: full chunks, then the last partial one", async () => {
+      const sizes: number[] = [];
+      for await (const c of api.samples(fixture("stereo.wav"), { chunkSize: 1000 })) {
+        expect(c.data.length).toBe(c.samples * 2);
+        sizes.push(c.samples);
+      }
+      expect(sizes).toHaveLength(133);
+      expect(new Set(sizes.slice(0, -1))).toEqual(new Set([1000]));
+      expect(sizes.at(-1)).toBe(300);
+    });
+    run("waveform: more buckets than samples", async () => {
+      const w = await api.waveform(fixture("mono-dbl-96k.wav"), { buckets: 20_000 });
+      expect(w.peaks).toHaveLength(20_000);
+      expect(Array.from(w.peaks).every((p) => p >= 0 && p <= 1)).toBe(true);
+      expect(Math.max(...w.peaks)).toBeGreaterThan(0.1);
     });
   });
 

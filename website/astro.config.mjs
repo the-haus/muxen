@@ -3,10 +3,10 @@ import { defineConfig } from "astro/config";
 import starlight from "@astrojs/starlight";
 import starlightLinksValidator from "starlight-links-validator";
 
-// Deploying under a sub-path (a GitHub Pages project site): BASE_PATH=/ffmpeg-bindings/.
+// Deploying under a sub-path (a GitHub Pages project site): BASE_PATH=/muxen/.
 // Astro prefixes its own URLs; scripts/rebase.mjs prefixes the links written in the content.
 const base = process.env.BASE_PATH ?? "/";
-const site = process.env.SITE_URL;
+const site = process.env.SITE_URL ?? "https://muxen.dev";
 
 // Cross-origin isolation, so the playground gets the threaded build in dev and preview.
 // Static hosts get the same headers from public/_headers, or coi-serviceworker.
@@ -23,9 +23,9 @@ export default defineConfig({
   server: { port: 4400, headers },
   integrations: [
     starlight({
-      title: "ffmpeg-bindings",
+      title: "Muxen",
       description:
-        "FFmpeg as a library, with one typed TypeScript API for Node.js, browsers (WebAssembly) and React Native.",
+        "One FFmpeg API for web, React Native and Node. Muxen gives you one typed TypeScript API over FFmpeg for Node.js, browsers (WebAssembly) and React Native.",
       logo: { src: "./src/assets/logo.svg", replacesTitle: false },
       favicon: "/favicon.svg",
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/muxen-dev/muxen" }],

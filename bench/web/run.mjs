@@ -42,7 +42,7 @@ for (const name of (process.env.BROWSERS ?? "chromium").split(",")) {
     console.log(`\n### ${name}, ${isolated ? "threads (cross-origin isolated)" : "single thread"}\n`);
     if (res.error) console.log("error:", res.error);
     else {
-      console.log("| job | ffmpeg-bindings | ffmpeg.wasm | |\n| --- | ---: | ---: | ---: |");
+      console.log("| job | Muxen | ffmpeg.wasm | |\n| --- | ---: | ---: | ---: |");
       for (const [job, a, b] of res.rows) console.log(`| ${job} | ${a.toFixed(0)} ms | ${typeof b === "string" ? b : b.toFixed(0) + " ms"} | ${typeof b === "string" ? "" : (b / a).toFixed(1) + "×"} |`);
     }
     await browser.close();

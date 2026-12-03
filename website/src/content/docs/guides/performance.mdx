@@ -16,7 +16,7 @@ Every job runs in-process. A wrapper around the `ffmpeg` CLI starts a process pe
 job, and for short jobs that start-up is most of the time. From the
 [Node.js benchmarks](/benchmarks/) (M-series Mac, median of 9):
 
-| job | ffmpeg-bindings | ffmpeg CLI | |
+| job | Muxen | ffmpeg CLI | |
 | --- | ---: | ---: | ---: |
 | probe (mp4) | 2.4 ms | 32.5 ms | 13.5× |
 | remux MP4 (copy) | 2.9 ms | 34.2 ms | 11.8× |

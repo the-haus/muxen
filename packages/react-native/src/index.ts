@@ -1,5 +1,5 @@
 /**
- * FFmpeg for React Native, on iOS and Android.
+ * Muxen for React Native: FFmpeg on iOS and Android, through a Nitro module.
  *
  * ```ts
  * import { probe, transcode, thumbnail } from "@muxen/react-native";

@@ -1,4 +1,4 @@
-// ffmpeg-bindings (wasm) vs ffmpeg.wasm, on the same file, in the same page.
+// Muxen (wasm) vs ffmpeg.wasm, on the same file, in the same page.
 import * as ffb from "@muxen/web";
 import { FFmpeg } from "@ffmpeg/ffmpeg";
 

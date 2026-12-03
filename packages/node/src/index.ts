@@ -1,5 +1,5 @@
 /**
- * FFmpeg for Node.js.
+ * Muxen for Node.js: FFmpeg in-process through a Node-API addon.
  *
  * ```ts
  * import { probe, transcode, thumbnail } from "@muxen/node";

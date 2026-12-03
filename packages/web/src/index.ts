@@ -159,7 +159,7 @@ class Host {
       const nodeUrl = new URL(["./worker", "js"].join("."), import.meta.url);
       return nodeWorker(nodeUrl) as unknown as Worker;
     }
-    return new Worker(new URL("./worker.js", import.meta.url), { type: "module", name: "ffmpeg-bindings" });
+    return new Worker(new URL("./worker.js", import.meta.url), { type: "module", name: "muxen" });
   }
 
   send(m: ToWorker, transfer: Transferable[] = []) {

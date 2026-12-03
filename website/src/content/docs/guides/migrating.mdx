@@ -1,12 +1,12 @@
 ---
 title: Migrating
-description: Move from fluent-ffmpeg, ffmpeg.wasm or the ffmpeg command line to ffmpeg-bindings, with a table of common CLI commands and their API calls.
+description: Move from fluent-ffmpeg, ffmpeg.wasm or the ffmpeg command line to Muxen, with a table of common CLI commands and their API calls.
 ---
 
 import { Aside } from "@astrojs/starlight/components";
 import Snippet from "../../../components/Snippet.astro";
 
-ffmpeg-bindings is FFmpeg as a library: options are typed objects, results are objects,
+Muxen runs FFmpeg as a library: options are typed objects, results are objects,
 and errors are typed classes. There is no command line to build and no stderr to parse.
 This page maps what you have to what you write now.
 
@@ -19,7 +19,7 @@ Events become a promise and callbacks.
 
 <Snippet file="node/migrating-fluent.ts" />
 
-| fluent-ffmpeg | ffmpeg-bindings |
+| fluent-ffmpeg | Muxen |
 | --- | --- |
 | `ffmpeg(path)`, `.input(path)` | the first argument: a path, URL, bytes or stream ([`InputSource`](/reference/io/#inputsource)) |
 | `.save(path)`, `.output(path)` | `output: path` |
@@ -52,7 +52,7 @@ system: you copy the input in, run arguments, and copy the output out.
 
 <Snippet file="web/migrating-ffmpegwasm.ts" />
 
-| ffmpeg.wasm | ffmpeg-bindings |
+| ffmpeg.wasm | Muxen |
 | --- | --- |
 | `await ffmpeg.load()` | nothing, or [`preload()`](/reference/engines/#preload) to compile early |
 | `ffmpeg.writeFile(name, await fetchFile(file))` | pass the `File` itself: it's read in slices from the worker, never copied whole |
@@ -86,7 +86,7 @@ The common commands and the calls that do the same. `input` is any
 [`InputSource`](/reference/io/#inputsource); in the browser, leave out `output` to get
 `result.data`.
 
-| ffmpeg / ffprobe | ffmpeg-bindings |
+| ffmpeg / ffprobe | Muxen |
 | --- | --- |
 | `ffprobe -show_format -show_streams -of json in.mp4` | `probe(input)` |
 | `ffmpeg -i in.mov -c copy out.mp4` | `remux(input, { output: "out.mp4" })` |

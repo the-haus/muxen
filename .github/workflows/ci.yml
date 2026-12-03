@@ -1,7 +1,7 @@
 # Builds FFmpeg and the bindings, and runs the conformance suite on every engine
 # that a hosted runner can run: Node.js (Linux, macOS) and WebAssembly (Node and
 # Chromium, Firefox, WebKit). React Native is tested with the example app.
-name: CI
+name: Muxen CI
 on:
   push: { branches: [main] }
   pull_request:
@@ -42,7 +42,7 @@ jobs:
           node scripts/stage.mjs
       - uses: actions/upload-artifact@v4
         with:
-          name: addon-${{ matrix.target }}
+          name: muxen-node-${{ matrix.target }}
           path: packages/node/npm/*/muxen.node
 
   wasm:

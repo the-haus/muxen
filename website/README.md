@@ -1,4 +1,4 @@
-# ffmpeg-bindings documentation site
+# Muxen documentation site
 
 Astro Starlight. The content is in `src/content/docs/`, code samples in `src/snippets/`
 (typechecked against the package sources), the API tables are rendered from
@@ -25,7 +25,7 @@ pnpm docs:screenshots  # → website/screenshots/
   cross-origin isolated, so the playground runs the threaded build.
 - **GitHub Pages** (or any host without custom headers): `coi-serviceworker` adds the headers
   on the playground after one reload. For a project site under a sub-path, build with
-  `BASE_PATH=/ffmpeg-bindings/ SITE_URL=https://<owner>.github.io pnpm docs:build`.
+  `BASE_PATH=/muxen/ SITE_URL=https://<owner>.github.io pnpm docs:build`.
 
 `NO_ISOLATION=1` turns the headers off in the dev and preview servers.
 `node scripts/serve.mjs [--no-isolation]` serves `dist/` like a static host.

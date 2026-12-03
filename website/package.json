@@ -2,7 +2,7 @@
   "name": "@muxen/website",
   "private": true,
   "type": "module",
-  "description": "The ffmpeg-bindings documentation site (Astro Starlight).",
+  "description": "The Muxen documentation site (Astro Starlight).",
   "scripts": {
     "dev": "astro dev --port 4400",
     "build": "astro build && node scripts/rebase.mjs",

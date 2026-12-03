@@ -1,6 +1,6 @@
 # @muxen/react-native
 
-FFmpeg for React Native on iOS and Android: probe, transcode, trim, concat,
+Muxen for React Native: FFmpeg on iOS and Android, to probe, transcode, trim, concat,
 thumbnails, waveforms, and frame and sample readers. It has the same typed API
 as `@muxen/node` and `@muxen/web`.
 

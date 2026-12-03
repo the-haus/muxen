@@ -2,7 +2,7 @@
   "name": "muxen-monorepo",
   "private": true,
   "packageManager": "pnpm@11.24.0",
-  "description": "FFmpeg for Node.js, the browser (WebAssembly) and React Native, from one TypeScript API.",
+  "description": "Muxen: One FFmpeg API for web, React Native and Node.",
   "license": "LGPL-2.1-or-later",
   "type": "module",
   "engines": { "node": ">=20" },

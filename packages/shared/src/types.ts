@@ -1,5 +1,5 @@
 /**
- * The ffmpeg-bindings API: every option and result, on every platform.
+ * The Muxen API: every option and result, on every platform.
  *
  * This file is the contract. The Node.js, WebAssembly and React Native
  * engines take exactly these options and return exactly these results; the

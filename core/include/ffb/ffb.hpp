@@ -1,4 +1,4 @@
-// ffmpeg-bindings core: the one C++ implementation every binding calls.
+// Muxen core: the one C++ implementation every binding calls.
 //
 // The TypeScript API (spec/) is the contract. Bindings translate JS values to
 // the types below and back, and add nothing else: options arrive as JSON

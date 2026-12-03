@@ -1,12 +1,16 @@
 <div align="center">
 
-# ffmpeg-bindings
+# Muxen
 
-**FFmpeg as a library, with one typed API for Node.js, browsers and React Native.**
+**One FFmpeg API for web, React Native and Node.**
+
+Muxen gives JavaScript and TypeScript one typed API over FFmpeg.
 
 Probe, transcode, trim, join, thumbnails, waveforms and raw frames and samples,
 in-process and multi-threaded, with the device's hardware encoders where it
 has them. No `ffmpeg` binary, no command lines, no temp files.
+
+[![CI](https://github.com/muxen-dev/muxen/actions/workflows/ci.yml/badge.svg)](https://github.com/muxen-dev/muxen/actions/workflows/ci.yml) · [muxen.dev](https://muxen.dev)
 
 <sub>FFmpeg 9.1 · C++ core · Node-API · WebAssembly (threads + SIMD) · Nitro Modules (iOS, Android) · LGPL</sub>
 
@@ -67,10 +71,9 @@ npm install muxen @muxen/react-native react-native-nitro-modules   # React Nativ
 ```
 
 Or depend on the engine package directly; they all export the same API. The
-WebAssembly modules are ~4.9 MB gzipped each. Built and tested so far: macOS
-arm64 (Node.js), iOS (device and simulator), Android (arm64, armv7, x86_64,
-x86), WebAssembly. Linux and Windows build with the same scripts on those
-systems ([building](../../docs/building.md)); prebuilt packages for them come with CI.
+WebAssembly modules are ~4.9 MB gzipped each. Built and passing the conformance suite: Node.js on macOS arm64 and Linux
+(x64 and arm64, glibc; arm64, musl); WebAssembly; React Native on iOS and
+Android. Windows isn't built yet.
 
 ## What it does
 
@@ -97,7 +100,7 @@ Node.js addon against the `ffmpeg`/`ffprobe` CLI (Homebrew FFmpeg 9.1, spawned p
 job, as wrappers like fluent-ffmpeg do), M-series Mac, median of 9
 ([`bench/node.mjs`](../../bench/node.mjs)):
 
-| job | ffmpeg-bindings | ffmpeg CLI | |
+| job | Muxen | ffmpeg CLI | |
 | --- | ---: | ---: | ---: |
 | probe (mp4) | 2.4 ms | 32.5 ms | 13.5× |
 | thumbnail (JPEG, 320 px) | 16.7 ms | 54.5 ms | 3.3× |
@@ -120,7 +123,7 @@ median of 5 ([`bench/web`](../../bench/web)). ffmpeg.wasm's threaded core gets e
 `-threads`, without which its video encodes never finish; its file-system copy in and
 out is counted, as an app has to do it.
 
-| job | threads: ffmpeg-bindings | ffmpeg.wasm | single thread: ffmpeg-bindings | ffmpeg.wasm |
+| job | threads: Muxen | ffmpeg.wasm | single thread: Muxen | ffmpeg.wasm |
 | --- | ---: | ---: | ---: | ---: |
 | load (compile + start) | 61 ms | 187 ms | 47 ms | 86 ms |
 | thumbnail 320 px JPEG | 32 ms | 64 ms | 111 ms | 274 ms |
@@ -142,6 +145,10 @@ here a `File` is read in slices as FFmpeg asks for them.
 - [Licensing](../../docs/licensing.md): LGPL, the codec libraries, patents
 - [Building from source](../../docs/building.md): targets, profiles, a GPL build
 - API reference: the types in [`packages/shared/src/types.ts`](../shared/src/types.ts), documented field by field
+
+## Trademarks
+
+Muxen is an independent open-source project and is not affiliated with, endorsed by, or sponsored by the FFmpeg project or Mux, Inc. FFmpeg is a trademark of Fabrice Bellard.
 
 ## License
 

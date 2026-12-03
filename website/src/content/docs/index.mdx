@@ -3,10 +3,8 @@ title: Muxen
 description: "Muxen: one FFmpeg API for web, React Native and Node. One typed TypeScript API for Node.js (N-API), browsers (WebAssembly in Web Workers) and React Native (Nitro, iOS and Android)."
 template: splash
 hero:
-  title: One FFmpeg API for web, React Native and Node
+  title: One FFmpeg API for web, React Native and Node.
   tagline: "One typed TypeScript API for Node.js, browsers and React Native. Probe, transcode, trim, join, thumbnails, waveforms and raw frames and samples: in-process, multi-threaded, with the device's hardware encoders where it has them. No ffmpeg binary, no command lines, no temp files."
-  image:
-    html: '<svg class="ffb-hero-art" viewBox="0 0 320 240" role="img" aria-label="A waveform flowing into a play button"><defs><linearGradient id="hg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#14b87a"/><stop offset="1" stop-color="#0f8fb8"/></linearGradient></defs><rect x="40" y="20" width="240" height="200" rx="36" fill="url(#hg)" opacity=".14"/><rect x="70" y="50" width="180" height="140" rx="26" fill="url(#hg)"/><path d="M146 92v56l46-28z" fill="#fff"/><g fill="url(#hg)"><rect x="8" y="104" width="8" height="32" rx="4"/><rect x="22" y="88" width="8" height="64" rx="4"/><rect x="36" y="98" width="8" height="44" rx="4"/><rect x="276" y="92" width="8" height="56" rx="4"/><rect x="290" y="80" width="8" height="80" rx="4"/><rect x="304" y="100" width="8" height="40" rx="4"/></g></svg>'
   actions:
     - text: Get started
       link: /start/
@@ -19,86 +17,41 @@ hero:
       link: /reference/
       variant: minimal
 ---
-import { Card, CardGrid, LinkCard, Tabs, TabItem } from "@astrojs/starlight/components";
+import { CardGrid, LinkCard } from "@astrojs/starlight/components";
 import Snippet from "../../components/Snippet.astro";
 import BenchHighlights from "../../components/BenchHighlights.astro";
+import Section from "../../components/home/Section.astro";
+import InstallTabs from "../../components/home/InstallTabs.astro";
+import Engines from "../../components/home/Engines.astro";
+import Features from "../../components/home/Features.astro";
+import CtaBand from "../../components/home/CtaBand.astro";
 
-<p class="ffb-sub">FFmpeg 9.1 · C++ core · Node-API · WebAssembly (threads + SIMD) · Nitro Modules (iOS, Android) · LGPL</p>
-
-## One API, three engines
-
-The same code runs everywhere. `muxen` picks the engine for the platform it's bundled for.
-
-<div class="ffb-engines">
-  <div class="ffb-engine">
-    <h3>Node.js 20+</h3>
-    <p>A native addon (Node-API), a thread per job, VideoToolbox on macOS.</p>
-    <p><code>@muxen/node</code> · <a href="/start/node/">Start</a></p>
+<Section id="install" eyebrow="Write it once" title="Install it, import it, run it anywhere" lede="The same code runs everywhere. `muxen` picks the engine for the platform it's bundled for.">
+  <div class="mx-split">
+    <div class="mx-split-side">
+      <InstallTabs />
+      <p class="mx-stack">FFmpeg 9.1 · C++ core · Node-API · WebAssembly (threads + SIMD) · Nitro Modules (iOS, Android) · LGPL</p>
+    </div>
+    <div class="mx-split-code">
+      <Snippet file="common/home.ts" title="app.ts" />
+    </div>
   </div>
-  <div class="ffb-engine">
-    <h3>Browsers</h3>
-    <p>WebAssembly in Web Workers: threads and SIMD on cross-origin isolated pages, single-threaded elsewhere.</p>
-    <p><code>@muxen/web</code> · <a href="/start/browser/">Start</a></p>
-  </div>
-  <div class="ffb-engine">
-    <h3>React Native</h3>
-    <p>C++ through JSI (Nitro) on iOS 15.1+ and Android API 24+, with VideoToolbox and MediaCodec.</p>
-    <p><code>@muxen/react-native</code> · <a href="/start/react-native/">Start</a></p>
-  </div>
-</div>
+</Section>
 
-<Snippet file="common/home.ts" title="app.ts" />
+<Section id="engines" eyebrow="Architecture" title="One API, three engines" lede="One C++ core with FFmpeg inside, bound three ways. Your code imports `muxen`; the bundler or runtime picks the engine." center tint>
+  <Engines />
+</Section>
 
-<Tabs syncKey="engine">
-  <TabItem label="Node.js">
-```bash
-npm install muxen @muxen/node
-```
-  </TabItem>
-  <TabItem label="Browsers">
-```bash
-npm install muxen @muxen/web
-```
-  </TabItem>
-  <TabItem label="React Native">
-```bash
-npm install muxen @muxen/react-native react-native-nitro-modules
-```
-  </TabItem>
-</Tabs>
+<Section id="performance" eyebrow="Benchmarks" title="Fast, because nothing is spawned" lede="One process, no `ffmpeg` binary to start: short jobs win by not starting a process, and long encodes run at the same codec speed, a little ahead because decoding and encoding overlap. In the browser, a `File` is read in slices as FFmpeg asks for them instead of being copied into an in-memory file system.">
+  <BenchHighlights />
+  <p class="mx-footnote">Node.js: against the <code>ffmpeg</code>/<code>ffprobe</code> CLI (Homebrew FFmpeg 9.1, spawned per job), M-series Mac, median of 9. Browser: against ffmpeg.wasm 0.12.10, the same 5 s 720p clip, Chromium on an M-series Mac, median of 5. <a href="/benchmarks/">All the numbers and how to reproduce them</a>.</p>
+</Section>
 
-## Fast, because nothing is spawned
+<Section id="why" eyebrow="Why Muxen" title="FFmpeg's reach, an API you can read" tint>
+  <Features />
+</Section>
 
-One process, no `ffmpeg` binary to start: short jobs win by not starting a process, and long encodes run at the same
-codec speed, a little ahead because decoding and encoding overlap. In the browser, a `File` is read in slices as
-FFmpeg asks for them instead of being copied into an in-memory file system.
-
-<BenchHighlights />
-
-<p class="ffb-footnote">Node.js: against the <code>ffmpeg</code>/<code>ffprobe</code> CLI (Homebrew FFmpeg 9.1, spawned per job), M-series Mac, median of 9. Browser: against ffmpeg.wasm 0.12.10, the same 5 s 720p clip, Chromium on an M-series Mac, median of 5. <a href="/benchmarks/">All the numbers and how to reproduce them</a>.</p>
-
-## Why
-
-<CardGrid>
-  <Card title="Typed, not stringly" icon="seti:typescript">
-    Options are objects with documentation on every field; results are objects. No argument order to get wrong, no
-    stderr to parse.
-  </Card>
-  <Card title="Sensible by default" icon="approve-check">
-    Video comes out upright, sized by `maxSize`/`fit`, at a quality that suits the codec; MP4s get their index up front;
-    streams are copied when nothing changes; several inputs are joined gaplessly.
-  </Card>
-  <Card title="Safe with untrusted media" icon="warning">
-    Hostile and broken files fail with a typed error (`InvalidInputError`, `NoStreamError`, …), never a crash;
-    `limits` cap duration, pixels and output size; everything takes an `AbortSignal`.
-  </Card>
-  <Card title="Tested the same way everywhere" icon="list-format">
-    One conformance suite (60 tests over 43 media fixtures) runs against every engine: Node.js; WebAssembly under Node
-    and in Chromium, Firefox and WebKit, threaded and not; React Native on the iOS simulator and an Android emulator.
-  </Card>
-</CardGrid>
-
-## What it does
+<Section id="api" eyebrow="What it does" title="Every job, one call" lede="Each links to its reference: every option and result, generated from the TypeScript sources.">
 
 | | |
 | --- | --- |
@@ -112,7 +65,9 @@ FFmpeg asks for them instead of being copied into an in-memory file system.
 | [`samples(input, options)`](/reference/frames-samples/#samples) | async iterator of PCM (`Float32Array` or `Int16Array`), resampled, in chunks |
 | [`capabilities()`](/reference/capabilities/#capabilities), `canEncode`, `canDecode` | what this build and device can do |
 
-## Next
+</Section>
+
+<Section id="next" eyebrow="Next" title="Where to go from here">
 
 <CardGrid>
   <LinkCard title="Getting started" href="/start/" description="Install it for Node.js, a browser bundler or React Native, and run a first job." />
@@ -120,3 +75,7 @@ FFmpeg asks for them instead of being copied into an in-memory file system.
   <LinkCard title="Transcoding guide" href="/guides/transcoding/" description="Codecs, quality, sizes, hardware encoders, presets, trimming, joining and metadata." />
   <LinkCard title="Migrating" href="/guides/migrating/" description="From fluent-ffmpeg, ffmpeg.wasm or the ffmpeg CLI, with a command-to-call table." />
 </CardGrid>
+
+</Section>
+
+<CtaBand />

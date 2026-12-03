@@ -1,0 +1,9 @@
+---
+// Starlight's prose wrapper, plus one change: every table gets a <div class="mx-table">
+// around it, so the frame (border, radius, header band) belongs to the wrapper and a
+// wide table scrolls inside it.
+import Default from "@astrojs/starlight/components/MarkdownContent.astro";
+const html = await Astro.slots.render("default");
+const wrapped = html.replace(/<table\b/g, '<div class="mx-table"><table').replace(/<\/table>/g, "</table></div>");
+---
+<Default><Fragment set:html={wrapped} /></Default>

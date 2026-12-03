@@ -113,6 +113,12 @@ function useFile(f: File) {
   $("pg-result").replaceChildren();
   $<HTMLAnchorElement>("pg-download").hidden = true;
   delete state.probe; delete state.thumbnail; delete state.waveform; delete state.transcode;
+  $("pg-probe-chips").replaceChildren();
+  $("pg-probe-sum").textContent = "";
+  for (const id of ["pg-card-probe", "pg-card-thumb", "pg-card-wave", "pg-card-transcode"]) delete $(id).dataset.done;
+  const wave = $<HTMLCanvasElement>("pg-wave");
+  wave.getContext("2d")?.clearRect(0, 0, wave.width, wave.height);
+  $("pg-drop").dataset.done = "";
   setBusy(false);
 }
 
@@ -137,6 +143,26 @@ async function runProbe() {
     v ? `${v.codec} ${v.displayWidth}×${v.displayHeight}${v.frameRate ? ` @ ${v.frameRate.toFixed(2)} fps` : ""}${v.rotation ? `, rotated ${v.rotation}°` : ""}` : "no video",
     a ? `${a.codec} ${a.sampleRate} Hz ${a.channelLayout ?? `${a.channels} ch`}` : "no audio",
   ].join(" · ");
+  const chips: [string, string][] = [
+    ["container", info.format.name],
+    ["duration", info.duration != null ? `${info.duration.toFixed(2)} s` : "unknown"],
+  ];
+  if (v) chips.push(["video", `${v.codec} ${v.displayWidth}×${v.displayHeight}`]);
+  if (v?.frameRate) chips.push(["rate", `${v.frameRate.toFixed(2)} fps`]);
+  if (a) chips.push(["audio", `${a.codec} ${(a.sampleRate / 1000).toFixed(1)} kHz`]);
+  $("pg-probe-chips").replaceChildren(
+    ...chips.map(([k, val]) => {
+      const el = document.createElement("span");
+      el.className = "pg-chip";
+      const b = document.createElement("b");
+      b.textContent = k;
+      const t = document.createElement("span");
+      t.textContent = val;
+      el.append(b, t);
+      return el;
+    }),
+  );
+  $("pg-card-probe").dataset.done = "";
   state.probe = "done";
 }
 
@@ -150,6 +176,7 @@ async function runThumbnail() {
   );
   $<HTMLImageElement>("pg-thumb").src = objectUrl(t.data, t.mimeType);
   $("pg-thumb-meta").textContent = `${t.width}×${t.height} ${t.format} · ${bytes(t.data.length)} · frame at ${t.time?.toFixed(2) ?? "–"} s`;
+  $("pg-card-thumb").dataset.done = "";
   state.thumbnail = `${t.width}x${t.height}`;
 }
 
@@ -163,20 +190,30 @@ function drawWaveform(peaks: Float32Array, rms: Float32Array) {
   g.scale(dpr, dpr);
   g.clearRect(0, 0, w, h);
   const css = getComputedStyle(document.documentElement);
-  const accent = css.getPropertyValue("--sl-color-accent").trim() || "#1aa874";
-  const soft = css.getPropertyValue("--sl-color-accent-low").trim() || "#0b2e25";
+  const v = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
+  // Peaks behind in the neutral line colour, RMS in front in the brand ramp.
+  const soft = v("--mx-border-strong", "#2a373e");
+  const ramp = g.createLinearGradient(0, 0, w, 0);
+  ramp.addColorStop(0, v("--mx-mint", "#2df0b0"));
+  ramp.addColorStop(0.5, v("--mx-teal", "#14c9c2"));
+  ramp.addColorStop(1, v("--mx-sky", "#1fa4f0"));
   const step = w / peaks.length;
   const mid = h / 2;
-  for (let i = 0; i < peaks.length; i++) {
-    const x = i * step;
-    const bw = Math.max(1, step - 1);
-    const p = Math.max(1, peaks[i]! * mid * 0.95);
-    const r = Math.max(1, rms[i]! * mid * 0.95);
-    g.fillStyle = soft;
-    g.fillRect(x, mid - p, bw, p * 2);
-    g.fillStyle = accent;
-    g.fillRect(x, mid - r, bw, r * 2);
-  }
+  // Drawn normalised to the loudest peak, so quiet audio still reads; the figures stay raw.
+  let loudest = 0;
+  for (const p of peaks) loudest = Math.max(loudest, p);
+  const scale = (mid * 0.95) / Math.max(loudest, 1e-3);
+  const bw = Math.max(1, step - 1);
+  const bar = (x: number, half: number) => {
+    const r = Math.min(bw / 2, half, 2);
+    g.beginPath();
+    g.roundRect(x, mid - half, bw, half * 2, r);
+    g.fill();
+  };
+  g.fillStyle = soft;
+  for (let i = 0; i < peaks.length; i++) bar(i * step, Math.max(1, peaks[i]! * scale));
+  g.fillStyle = ramp;
+  for (let i = 0; i < rms.length; i++) bar(i * step, Math.max(1, rms[i]! * scale));
 }
 
 async function runWaveform() {
@@ -187,6 +224,7 @@ async function runWaveform() {
   let loudest = 0;
   for (const p of w.peaks) loudest = Math.max(loudest, p);
   $("pg-wave-meta").textContent = `${w.peaks.length} buckets over ${w.duration.toFixed(2)} s · ${w.sampleRate} Hz, ${w.channels} ch · loudest peak ${loudest.toFixed(2)}`;
+  $("pg-card-wave").dataset.done = "";
   state.waveform = String(w.peaks.length);
 }
 
@@ -257,6 +295,7 @@ async function runTranscode() {
       au ? `audio: ${au.copied ? "copied" : au.encoder} ${au.sampleRate} Hz ${au.channels} ch` : null,
       `${r.elapsed.toFixed(2)} s, ${r.speed.toFixed(1)}× real time`,
     ].filter(Boolean).join(" · ");
+    $("pg-card-transcode").dataset.done = "";
     state.transcode = `${r.format}:${v ? `${v.width}x${v.height}` : "audio"}:${r.size}`;
   } finally {
     job = null;

@@ -1,0 +1,96 @@
+---
+// "Why": four reasons, each a card with its own icon.
+import Icon from "../ui/Icon.astro";
+---
+<div class="mx-features not-content">
+  <article>
+    <span class="icon"><Icon name="type" size="1.25rem" /></span>
+    <h3>Typed, not stringly</h3>
+    <p>Options are objects with documentation on every field; results are objects. No argument order to get wrong, no stderr to parse.</p>
+  </article>
+  <article>
+    <span class="icon"><Icon name="sliders" size="1.25rem" /></span>
+    <h3>Sensible by default</h3>
+    <p>Video comes out upright, sized by <code>maxSize</code>/<code>fit</code>, at a quality that suits the codec; MP4s get their index up front; streams are copied when nothing changes; several inputs are joined gaplessly.</p>
+  </article>
+  <article>
+    <span class="icon"><Icon name="shield" size="1.25rem" /></span>
+    <h3>Safe with untrusted media</h3>
+    <p>Hostile and broken files fail with a typed error (<code>InvalidInputError</code>, <code>NoStreamError</code>, …), never a crash; <code>limits</code> cap duration, pixels and output size; everything takes an <code>AbortSignal</code>.</p>
+  </article>
+  <article>
+    <span class="icon"><Icon name="grid" size="1.25rem" /></span>
+    <h3>Tested the same way everywhere</h3>
+    <p>One conformance suite (60 tests over 43 media fixtures) runs against every engine: Node.js; WebAssembly under Node and in Chromium, Firefox and WebKit, threaded and not; React Native on the iOS simulator and an Android emulator.</p>
+  </article>
+</div>
+
+<style>
+  .mx-features {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+  }
+  @media (max-width: 44rem) {
+    .mx-features {
+      grid-template-columns: 1fr;
+    }
+  }
+  article {
+    position: relative;
+    padding: 1.5rem 1.5rem 1.4rem;
+    border: 1px solid var(--mx-border);
+    border-radius: var(--mx-radius-lg);
+    background: var(--mx-bg-raised);
+    box-shadow: var(--mx-shadow-sm);
+    overflow: hidden;
+    transition: border-color 0.2s;
+  }
+  article::after {
+    content: "";
+    position: absolute;
+    right: -4rem;
+    top: -4rem;
+    width: 10rem;
+    height: 10rem;
+    border-radius: 999px;
+    background: radial-gradient(circle, rgb(45 240 176 / calc(0.1 * var(--mx-glow))), transparent 70%);
+    pointer-events: none;
+  }
+  article:hover {
+    border-color: var(--mx-border-strong);
+  }
+  .icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    border-radius: 0.75rem;
+    background: var(--mx-grad);
+    color: var(--mx-ink);
+    box-shadow: 0 6px 16px -6px rgb(20 201 194 / 0.6);
+  }
+  h3 {
+    margin: 1rem 0 0.4rem;
+    font-size: 1.1rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--mx-fg);
+  }
+  p {
+    margin: 0;
+    font-size: 0.94rem;
+    line-height: 1.65;
+    color: var(--mx-muted);
+  }
+  code {
+    font-family: var(--__sl-font-mono);
+    font-size: 0.85em;
+    padding: 0.05em 0.3em;
+    border-radius: 0.3rem;
+    background: var(--mx-inline-code-bg);
+    border: 1px solid var(--mx-border);
+    color: var(--mx-fg);
+  }
+</style>

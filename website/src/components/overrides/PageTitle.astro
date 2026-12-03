@@ -1,0 +1,24 @@
+---
+// Page title: the section it belongs to, the title, and the page's description as its lede.
+const { entry, sidebar } = Astro.locals.starlightRoute;
+type Entry = { type: "link"; isCurrent: boolean } | { type: "group"; label: string; entries: Entry[] };
+const groupOf = (items: Entry[], parent?: string): string | undefined => {
+  for (const e of items) {
+    if (e.type === "link" && e.isCurrent) return parent;
+    if (e.type === "group") {
+      const found = groupOf(e.entries, e.label);
+      if (found) return found;
+    }
+  }
+  return undefined;
+};
+// "More" is a bin, not a section worth naming.
+const found = groupOf(sidebar as Entry[]);
+const section = found === "More" ? undefined : found;
+const lede = entry.data.description;
+---
+<header class="mx-page-head">
+  {section && <p class="mx-eyebrow">{section}</p>}
+  <h1 id="_top">{entry.data.title}</h1>
+  {lede && <p class="mx-lede">{lede}</p>}
+</header>

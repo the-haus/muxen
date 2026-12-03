@@ -17,7 +17,7 @@ const rows = names.map((n) => {
 const groups = ["function", "interface", "type", "class", "const"].map((k) => ({ k, items: rows.filter((r) => r.kind === k) }));
 const titles: Record<string, string> = { function: "Functions", interface: "Interfaces", type: "Types", class: "Classes (errors)", const: "Constants" };
 ---
-<div class="ffb-index not-content">
+<div class="mx-index not-content">
   {groups.filter((g) => g.items.length).map((g) => (
     <section>
       <h3>{titles[g.k]} <span>{g.items.length}</span></h3>
@@ -25,11 +25,3 @@ const titles: Record<string, string> = { function: "Functions", interface: "Inte
     </section>
   ))}
 </div>
-<style>
-  .ffb-index { display: grid; gap: 1rem; margin-top: 1rem; }
-  .ffb-index h3 { font-size: 0.95rem; margin: 0 0 0.4rem; color: var(--sl-color-white); }
-  .ffb-index h3 span { font-weight: 400; color: var(--sl-color-gray-3); font-size: 0.8rem; }
-  .ffb-index ul { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: 0.15rem 1rem; }
-  .ffb-index a { text-decoration: none; }
-  .ffb-index code { font-size: 0.8rem; }
-</style>

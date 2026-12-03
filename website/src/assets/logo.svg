@@ -1,12 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" role="img" aria-label="Muxen">
   <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#14b87a"/>
-      <stop offset="1" stop-color="#0f8fb8"/>
+    <linearGradient id="mx-mark" x1="3" y1="1" x2="29" y2="31" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2DF0B0"/>
+      <stop offset=".55" stop-color="#14C9C2"/>
+      <stop offset="1" stop-color="#1FA4F0"/>
     </linearGradient>
   </defs>
-  <rect width="32" height="32" rx="8" fill="url(#g)"/>
-  <path d="M11 9.5v13l10.5-6.5L11 9.5Z" fill="#fff"/>
-  <rect x="5" y="13" width="2" height="6" rx="1" fill="#fff" fill-opacity=".7"/>
-  <rect x="24.5" y="11" width="2" height="10" rx="1" fill="#fff" fill-opacity=".7"/>
+  <rect width="32" height="32" rx="9" fill="url(#mx-mark)"/>
+  <g fill="#04201A">
+    <rect x="5.2" y="8.5" width="3" height="15" rx="1.5"/>
+    <rect x="10.1" y="13" width="3" height="10.5" rx="1.5"/>
+    <rect x="15" y="17.5" width="3" height="6" rx="1.5"/>
+    <rect x="19.9" y="13" width="3" height="10.5" rx="1.5"/>
+    <rect x="24.8" y="8.5" width="3" height="15" rx="1.5"/>
+  </g>
+  <circle cx="16.5" cy="11.5" r="2.4" fill="#FFB547" stroke="#04201A" stroke-width="1.2"/>
 </svg>

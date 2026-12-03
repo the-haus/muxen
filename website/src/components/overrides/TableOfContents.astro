@@ -1,0 +1,11 @@
+---
+// Starlight's table of contents (with its scroll tracking), plus the page's own links.
+import Default from "@astrojs/starlight/components/TableOfContents.astro";
+import Icon from "../ui/Icon.astro";
+const { editUrl } = Astro.locals.starlightRoute;
+---
+<Default />
+<div class="mx-toc-extra">
+  {editUrl && <a href={editUrl}><Icon name="pencil" size="0.95rem" /> Edit this page</a>}
+  <a href="#_top"><Icon name="arrowUp" size="0.95rem" /> Back to top</a>
+</div>

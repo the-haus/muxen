@@ -1,0 +1,8 @@
+---
+// Under every page: previous/next, then the site footer with the legal notices.
+import Pagination from "virtual:starlight/components/Pagination";
+import SiteFooter from "../SiteFooter.astro";
+const home = Boolean(Astro.locals.starlightRoute.entry.data.hero);
+---
+{!home && <Pagination />}
+<SiteFooter wide={home} />

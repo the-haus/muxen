@@ -1,0 +1,20 @@
+---
+import Icon from "../ui/Icon.astro";
+const { prev, next } = Astro.locals.starlightRoute.pagination;
+---
+{(prev || next) && (
+  <nav class="mx-pager print:hidden" aria-label="Previous and next pages">
+    {prev && (
+      <a href={prev.href} rel="prev">
+        <span class="dir"><Icon name="arrowLeft" size="0.95rem" /> Previous</span>
+        <span class="label">{prev.label}</span>
+      </a>
+    )}
+    {next && (
+      <a href={next.href} rel="next">
+        <span class="dir">Next <Icon name="arrowRight" size="0.95rem" /></span>
+        <span class="label">{next.label}</span>
+      </a>
+    )}
+  </nav>
+)}

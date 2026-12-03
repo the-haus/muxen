@@ -1,0 +1,170 @@
+---
+// The site footer: brand, a few links, the licence and the independence notice.
+import Icon from "./ui/Icon.astro";
+import Logo from "./ui/Logo.astro";
+import { FOOTER, REPO, baseUrl, href } from "../lib/site.mjs";
+
+interface Props { wide?: boolean }
+const { wide = false } = Astro.props;
+const { editUrl } = Astro.locals.starlightRoute;
+---
+<footer class:list={["mx-footer not-content", { wide }]}>
+  <div class="inner">
+    {!wide && editUrl && (
+      <a class="edit" href={editUrl}><Icon name="pencil" size="0.95rem" /> Edit this page on GitHub</a>
+    )}
+    <div class="top">
+      <div class="brand">
+        <a class="logo" href={baseUrl()} aria-label="Muxen home">
+          <Logo size="1.75rem" />
+          <span>muxen</span>
+        </a>
+        <p>One FFmpeg API for web, React Native and Node.</p>
+        <a class="gh" href={REPO}><Icon name="github" size="1rem" /> muxen-dev/muxen</a>
+      </div>
+      {FOOTER.map((col) => (
+        <div class="col">
+          <h2>{col.title}</h2>
+          <ul>
+            {col.links.map(([label, path]) => (
+              <li><a href={href(path)}>{label}</a></li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </div>
+    <div class="legal">
+      <p>Muxen is LGPL-2.1-or-later, as the FFmpeg it contains. See <a href={href("licensing/")}>Licensing</a>.</p>
+      <p>
+        Muxen is an independent open-source project and is not affiliated with, endorsed by, or sponsored by the FFmpeg
+        project or Mux, Inc. FFmpeg is a trademark of Fabrice Bellard.
+      </p>
+    </div>
+  </div>
+</footer>
+
+<style>
+  .mx-footer {
+    margin-top: 4rem;
+    padding-block: 2.5rem 2rem;
+    border-top: 1px solid var(--mx-border);
+    font-size: 0.875rem;
+  }
+  .mx-footer.wide {
+    margin-top: 0;
+    padding-inline: clamp(1.1rem, 4vw, 3rem);
+    background: var(--mx-bg-raised);
+  }
+  .inner {
+    display: grid;
+    gap: 2rem;
+  }
+  .wide .inner {
+    max-width: var(--mx-page-max);
+    margin-inline: auto;
+  }
+  .edit {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    justify-self: start;
+    color: var(--mx-muted);
+    text-decoration: none;
+  }
+  .edit:hover {
+    color: var(--mx-fg);
+  }
+  @media (min-width: 72rem) {
+    .edit {
+      display: none;
+    }
+  }
+  .top {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2rem 1.5rem;
+  }
+  @media (min-width: 40rem) {
+    .top {
+      grid-template-columns: 1.6fr repeat(3, minmax(0, 1fr));
+    }
+  }
+  .brand {
+    grid-column: 1 / -1;
+    display: grid;
+    gap: 0.6rem;
+    align-content: start;
+  }
+  @media (min-width: 40rem) {
+    .brand {
+      grid-column: auto;
+    }
+  }
+  .logo {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    justify-self: start;
+    color: var(--mx-fg);
+    text-decoration: none;
+    font-size: 1.15rem;
+    font-weight: 750;
+    letter-spacing: -0.045em;
+  }
+  .brand p {
+    margin: 0;
+    color: var(--mx-muted);
+    max-width: 18rem;
+  }
+  .gh {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    justify-self: start;
+    color: var(--mx-muted);
+    text-decoration: none;
+    font-family: var(--__sl-font-mono);
+    font-size: 0.8rem;
+  }
+  .gh:hover {
+    color: var(--mx-fg);
+  }
+  h2 {
+    margin: 0 0 0.7rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--mx-fg);
+  }
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.45rem;
+  }
+  .col a {
+    color: var(--mx-muted);
+    text-decoration: none;
+    transition: color 0.15s;
+  }
+  .col a:hover {
+    color: var(--mx-accent);
+  }
+  .legal {
+    display: grid;
+    gap: 0.4rem;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--mx-border);
+    color: var(--mx-muted);
+    font-size: 0.8rem;
+    line-height: 1.6;
+  }
+  .legal p {
+    margin: 0;
+  }
+  .legal a {
+    color: var(--mx-fg-2);
+  }
+</style>

@@ -1,0 +1,249 @@
+---
+// Install commands per platform, in the package manager of your choice.
+// The choices persist (localStorage) and stay in sync with every other copy on the page.
+import Icon from "../ui/Icon.astro";
+
+const PLATFORMS = [
+  { id: "node", label: "Node.js", icon: "node", pkgs: "muxen @muxen/node" },
+  { id: "web", label: "Browsers", icon: "browser", pkgs: "muxen @muxen/web" },
+  { id: "rn", label: "React Native", icon: "phone", pkgs: "muxen @muxen/react-native react-native-nitro-modules" },
+] as const;
+const PMS = { npm: "npm install", pnpm: "pnpm add", yarn: "yarn add" } as const;
+---
+<mx-install class="mx-install not-content">
+  <div class="head">
+    <div class="platforms" role="tablist" aria-label="Platform">
+      {PLATFORMS.map((p, i) => (
+        <button type="button" role="tab" id={`mx-install-tab-${p.id}`} aria-controls={`mx-install-${p.id}`} aria-selected={i === 0 ? "true" : "false"} tabindex={i === 0 ? 0 : -1} data-platform={p.id}>
+          <Icon name={p.icon} size="1rem" /> {p.label}
+        </button>
+      ))}
+    </div>
+    <div class="pms" role="group" aria-label="Package manager">
+      {Object.keys(PMS).map((pm, i) => (
+        <button type="button" aria-pressed={i === 0 ? "true" : "false"} data-pm={pm}>{pm}</button>
+      ))}
+    </div>
+  </div>
+  {PLATFORMS.map((p, i) => (
+    <div class="panel" role="tabpanel" id={`mx-install-${p.id}`} aria-labelledby={`mx-install-tab-${p.id}`} hidden={i !== 0}>
+      <pre><span class="prompt" aria-hidden="true">$</span> <code data-pkgs={p.pkgs}><span class="cmd">npm install</span> {p.pkgs}</code></pre>
+      <button type="button" class="copy" aria-label={`Copy the ${p.label} install command`}>
+        <Icon name="copy" size="1rem" class="i-copy" />
+        <Icon name="check" size="1rem" class="i-done" />
+      </button>
+    </div>
+  ))}
+  <p class="note">
+    <span data-note="node">A native addon (Node-API); the binary for your platform arrives as an optional dependency.</span>
+    <span data-note="web" hidden>WebAssembly in Web Workers; threads and SIMD on cross-origin isolated pages.</span>
+    <span data-note="rn" hidden>A Nitro module for iOS and Android; run <code>pod install</code> afterwards, or use an Expo development build.</span>
+  </p>
+</mx-install>
+
+<script>
+  const PMS: Record<string, string> = { npm: "npm install", pnpm: "pnpm add", yarn: "yarn add" };
+  class MxInstall extends HTMLElement {
+    connectedCallback() {
+      const tabs = [...this.querySelectorAll<HTMLButtonElement>("[data-platform]")];
+      const pms = [...this.querySelectorAll<HTMLButtonElement>("[data-pm]")];
+      const select = (id: string, focus = false) => {
+        for (const t of tabs) {
+          const on = t.dataset.platform === id;
+          t.setAttribute("aria-selected", String(on));
+          t.tabIndex = on ? 0 : -1;
+          if (on && focus) t.focus();
+          (this.querySelector(`#${t.getAttribute("aria-controls")}`) as HTMLElement).hidden = !on;
+        }
+        for (const n of this.querySelectorAll<HTMLElement>("[data-note]")) n.hidden = n.dataset.note !== id;
+      };
+      const setPm = (pm: string) => {
+        for (const b of pms) b.setAttribute("aria-pressed", String(b.dataset.pm === pm));
+        for (const c of this.querySelectorAll<HTMLElement>(".cmd")) c.textContent = PMS[pm] ?? PMS.npm!;
+        try { localStorage.setItem("mx-pm", pm); } catch { /* private mode */ }
+      };
+      tabs.forEach((t, i) => {
+        t.addEventListener("click", () => select(t.dataset.platform!));
+        t.addEventListener("keydown", (e) => {
+          const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+          if (d) select(tabs[(i + d + tabs.length) % tabs.length]!.dataset.platform!, true);
+        });
+      });
+      for (const b of pms) b.addEventListener("click", () => setPm(b.dataset.pm!));
+      for (const btn of this.querySelectorAll<HTMLButtonElement>(".copy")) {
+        btn.addEventListener("click", async () => {
+          const code = btn.parentElement!.querySelector("code")!;
+          try {
+            await navigator.clipboard.writeText(code.textContent!.trim());
+            btn.dataset.done = "";
+            setTimeout(() => delete btn.dataset.done, 1600);
+          } catch { /* clipboard blocked */ }
+        });
+      }
+      let saved: string | null = null;
+      try { saved = localStorage.getItem("mx-pm"); } catch { /* private mode */ }
+      if (saved && PMS[saved]) setPm(saved);
+    }
+  }
+  if (!customElements.get("mx-install")) customElements.define("mx-install", MxInstall);
+</script>
+
+<style>
+  .mx-install {
+    display: block;
+    border: 1px solid var(--mx-border-strong);
+    border-radius: var(--mx-radius-lg);
+    background: var(--mx-bg-raised);
+    box-shadow: var(--mx-shadow);
+    overflow: hidden;
+  }
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.5rem;
+    border-bottom: 1px solid var(--mx-border);
+    background: var(--mx-surface);
+  }
+  .platforms,
+  .pms {
+    display: flex;
+    gap: 0.2rem;
+  }
+  button {
+    font: inherit;
+    cursor: pointer;
+  }
+  .platforms {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .platforms button {
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.4rem 0.75rem;
+    border: 0;
+    border-radius: 0.55rem;
+    background: none;
+    color: var(--mx-muted);
+    font-size: 0.86rem;
+    font-weight: 600;
+    transition:
+      color 0.15s,
+      background-color 0.15s;
+  }
+  .platforms button:hover {
+    color: var(--mx-fg);
+  }
+  .platforms button[aria-selected="true"] {
+    color: var(--mx-fg);
+    background: var(--mx-bg);
+    box-shadow:
+      var(--mx-shadow-sm),
+      0 0 0 1px var(--mx-border-strong);
+  }
+  .platforms button[aria-selected="true"] :global(svg) {
+    color: var(--mx-accent);
+  }
+  @media (max-width: 26rem) {
+    .platforms button :global(svg) {
+      display: none;
+    }
+    .platforms button {
+      padding-inline: 0.6rem;
+    }
+  }
+  .pms button {
+    padding: 0.2rem 0.55rem;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: none;
+    color: var(--mx-faint);
+    font-family: var(--__sl-font-mono);
+    font-size: 0.75rem;
+  }
+  .pms button:hover {
+    color: var(--mx-fg);
+  }
+  .pms button[aria-pressed="true"] {
+    color: var(--mx-accent);
+    border-color: var(--mx-accent-border);
+    background: var(--mx-accent-bg);
+  }
+  .panel {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .panel[hidden] {
+    display: none;
+  }
+  pre {
+    flex: 1;
+    margin: 0;
+    padding: 1.1rem 3.5rem 1.1rem 1.1rem;
+    overflow-x: auto;
+    font-family: var(--__sl-font-mono);
+    font-size: 0.88rem;
+    line-height: 1.6;
+    color: var(--mx-fg);
+    background: none;
+    scrollbar-width: thin;
+  }
+  .prompt {
+    color: var(--mx-faint);
+    user-select: none;
+  }
+  .cmd {
+    color: var(--mx-accent);
+  }
+  .copy {
+    position: absolute;
+    right: 0.6rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.1rem;
+    height: 2.1rem;
+    border: 1px solid var(--mx-border);
+    border-radius: 0.55rem;
+    background: var(--mx-surface);
+    color: var(--mx-muted);
+    transition:
+      color 0.15s,
+      border-color 0.15s;
+  }
+  .copy:hover {
+    color: var(--mx-fg);
+    border-color: var(--mx-border-strong);
+  }
+  .copy :global(.i-done),
+  .copy[data-done] :global(.i-copy) {
+    display: none;
+  }
+  .copy[data-done] :global(.i-done) {
+    display: block;
+    color: var(--mx-accent);
+  }
+  .note {
+    margin: 0;
+    padding: 0.75rem 1.1rem 0.9rem;
+    border-top: 1px dashed var(--mx-border);
+    font-size: 0.84rem;
+    line-height: 1.55;
+    color: var(--mx-muted);
+  }
+  .note code {
+    font-family: var(--__sl-font-mono);
+    font-size: 0.9em;
+    color: var(--mx-fg);
+  }
+  .note [hidden] {
+    display: none;
+  }
+</style>

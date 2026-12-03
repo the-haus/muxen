@@ -1,0 +1,84 @@
+---
+// One button that flips light and dark. Stores the choice where Starlight's
+// ThemeProvider reads it (localStorage "starlight-theme"), so the first paint is right.
+import Icon from "../ui/Icon.astro";
+---
+<mx-theme-toggle>
+  <button type="button" class="mx-theme-btn" aria-label="Switch to light theme" title="Switch theme">
+    <Icon name="sun" class="mx-i-sun" size="1.1rem" />
+    <Icon name="moon" class="mx-i-moon" size="1.05rem" />
+  </button>
+</mx-theme-toggle>
+
+<script>
+  const KEY = "starlight-theme";
+  type Theme = "light" | "dark";
+  const system = (): Theme => (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+  const stored = (): Theme | null => {
+    const v = typeof localStorage !== "undefined" ? localStorage.getItem(KEY) : null;
+    return v === "light" || v === "dark" ? v : null;
+  };
+  const label = (t: Theme) => (t === "dark" ? "Switch to light theme" : "Switch to dark theme");
+
+  function apply(theme: Theme) {
+    document.documentElement.dataset.theme = theme;
+    for (const b of document.querySelectorAll<HTMLButtonElement>("mx-theme-toggle button")) {
+      b.setAttribute("aria-label", label(theme));
+    }
+  }
+
+  matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => {
+    if (!stored()) apply(system());
+  });
+
+  class MxThemeToggle extends HTMLElement {
+    constructor() {
+      super();
+      apply(stored() ?? system());
+      this.querySelector("button")?.addEventListener("click", () => {
+        const next: Theme = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+        localStorage.setItem(KEY, next);
+        const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
+        if (doc.startViewTransition && !reduce) doc.startViewTransition(() => apply(next));
+        else apply(next);
+      });
+    }
+  }
+  if (!customElements.get("mx-theme-toggle")) customElements.define("mx-theme-toggle", MxThemeToggle);
+</script>
+
+<style>
+  .mx-theme-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    padding: 0;
+    border-radius: 0.65rem;
+    border: 1px solid transparent;
+    background: none;
+    color: var(--mx-muted);
+    cursor: pointer;
+    transition:
+      color 0.15s,
+      background-color 0.15s,
+      border-color 0.15s;
+  }
+  .mx-theme-btn:hover {
+    color: var(--mx-fg);
+    background: var(--mx-surface-2);
+    border-color: var(--mx-border);
+  }
+  .mx-theme-btn :global(svg) {
+    transition: transform 0.45s var(--mx-ease);
+  }
+  .mx-theme-btn:hover :global(svg) {
+    transform: rotate(-20deg);
+  }
+  :global(:root[data-theme="light"]) .mx-theme-btn :global(.mx-i-sun),
+  :global(:root:not([data-theme="light"])) .mx-theme-btn :global(.mx-i-moon) {
+    display: none;
+  }
+</style>

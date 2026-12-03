@@ -12,10 +12,20 @@
 // late still does).
 
 #include <algorithm>
+#include <condition_variable>
+#include <deque>
+#include <exception>
+#include <functional>
 #include <map>
+#include <mutex>
 #include <sstream>
 
 #include "internal.hpp"
+
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
+#include <thread>
+#define FFB_PIPELINE 1
+#endif
 
 namespace ffb {
 namespace {
@@ -286,6 +296,101 @@ struct OutAudio {
   }
 };
 
+#ifdef FFB_PIPELINE
+// The video encoder on a thread of its own, behind a short queue: decoding and
+// filtering the next frames overlap with encoding this one, as in the ffmpeg
+// CLI. Errors on the encoder thread surface on the next push or at finish().
+class EncodeThread {
+ public:
+  EncodeThread(Job& job, std::function<void(AVFrame*)> encode) : job_(job), encode_(std::move(encode)) {
+    thread_ = std::thread([this] { loop(); });
+  }
+  ~EncodeThread() { stop(); }
+
+  /// Queues a reference to `frame` (nullptr: flush); waits while the queue is full.
+  void push(AVFrame* frame) {
+    FramePtr ref;
+    if (frame) {
+      ref.reset(av_frame_clone(frame));
+      if (!ref) throw Error(Code::Internal, "out of memory");
+    }
+    std::unique_lock<std::mutex> l(m_);
+    space_.wait(l, [this] { return q_.size() < kDepth || error_ || stopped_; });
+    rethrow();
+    q_.push_back({std::move(ref), frame == nullptr});
+    ready_.notify_one();
+  }
+
+  /// Flushes the encoder and waits for it; rethrows what it threw.
+  void finish() {
+    push(nullptr);
+    std::unique_lock<std::mutex> l(m_);
+    space_.wait(l, [this] { return done_ || error_; });
+    rethrow();
+  }
+
+ private:
+  static constexpr size_t kDepth = 4;
+  struct Item { FramePtr frame; bool flush; };
+
+  void rethrow() {
+    if (error_) {
+      auto e = error_;
+      error_ = nullptr;
+      stopped_ = true;
+      std::rethrow_exception(e);
+    }
+  }
+  void stop() {
+    {
+      std::lock_guard<std::mutex> l(m_);
+      stopped_ = true;
+    }
+    ready_.notify_all();
+    space_.notify_all();
+    if (thread_.joinable()) thread_.join();
+  }
+  void loop() {
+    JobScope scope(job_);
+    while (true) {
+      Item item;
+      {
+        std::unique_lock<std::mutex> l(m_);
+        ready_.wait(l, [this] { return !q_.empty() || stopped_; });
+        if (stopped_ || q_.empty()) return;
+        item = std::move(q_.front());
+        q_.pop_front();
+      }
+      space_.notify_one();
+      try {
+        encode_(item.flush ? nullptr : item.frame.get());
+      } catch (...) {
+        std::lock_guard<std::mutex> l(m_);
+        error_ = std::current_exception();
+        q_.clear();
+        space_.notify_all();
+        return;
+      }
+      if (item.flush) {
+        std::lock_guard<std::mutex> l(m_);
+        done_ = true;
+        space_.notify_all();
+        return;
+      }
+    }
+  }
+
+  Job& job_;
+  std::function<void(AVFrame*)> encode_;
+  std::mutex m_;
+  std::condition_variable ready_, space_;
+  std::deque<Item> q_;
+  std::exception_ptr error_;
+  bool stopped_ = false, done_ = false;
+  std::thread thread_;
+};
+#endif
+
 class Engine {
  public:
   Engine(Job& job, const std::vector<Input>& inputs, const Output& output, Options opt)
@@ -318,6 +423,7 @@ class Engine {
   std::string audioChain(AVStream* ist, double base, const Segment& seg) const;
   void runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const Segment& seg);
   void encodeVideo(AVFrame* frame);
+  void encodeVideoNow(AVFrame* frame);
   void encodeAudio(AVFrame* frame);
   void queueAudio(AVFrame* frame, int64_t pts);
   void padAudioTo(int64_t pts);
@@ -325,6 +431,11 @@ class Engine {
   void drainEncoder(AVCodecContext* enc, AVStream* st);
   void write(AVPacket* pkt, AVStream* st, AVRational from);
   void checkOutputLimit();
+
+  std::mutex writeMutex_;  // the muxer and the meter: video packets come from the encoder thread
+#ifdef FFB_PIPELINE
+  std::unique_ptr<EncodeThread> encodeThread_;  // last member: stopped before anything it uses goes
+#endif
 };
 
 // -- planning ----------------------------------------------------------------
@@ -767,6 +878,7 @@ std::string Engine::audioChain(AVStream* ist, double base, const Segment& seg) c
 // -- writing -------------------------------------------------------------------
 
 void Engine::write(AVPacket* pkt, AVStream* st, AVRational from) {
+  std::lock_guard<std::mutex> lock(writeMutex_);
   pkt->stream_index = st->index;
   av_packet_rescale_ts(pkt, from, st->time_base);
   double t = toSeconds(pkt->pts != AV_NOPTS_VALUE ? pkt->pts + pkt->duration : pkt->dts, st->time_base);
@@ -786,21 +898,36 @@ void Engine::checkOutputLimit() {
 }
 
 void Engine::drainEncoder(AVCodecContext* enc, AVStream* st) {
+  // One packet per thread: video drains on the encoder thread, audio here.
+  thread_local PacketPtr pkt = makePacket();
   while (true) {
-    int ret = avcodec_receive_packet(enc, pkt_.get());
+    int ret = avcodec_receive_packet(enc, pkt.get());
     if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) return;
     check(job_, ret, Code::Internal, "encoding");
-    write(pkt_.get(), st, enc->time_base);
-    av_packet_unref(pkt_.get());
+    write(pkt.get(), st, enc->time_base);
+    av_packet_unref(pkt.get());
   }
 }
 
 void Engine::encodeVideo(AVFrame* frame) {
+#ifdef FFB_PIPELINE
+  if (job_.threads != 1) {
+    if (!encodeThread_) encodeThread_ = std::make_unique<EncodeThread>(job_, [this](AVFrame* f) { encodeVideoNow(f); });
+    if (frame) encodeThread_->push(frame);
+    else encodeThread_->finish();
+    return;
+  }
+#endif
+  encodeVideoNow(frame);
+}
+
+void Engine::encodeVideoNow(AVFrame* frame) {
   AVCodecContext* enc = video_.enc.get();
   if (frame) {
     frame->pict_type = AV_PICTURE_TYPE_NONE;
     if (frame->pts <= video_.lastPts) frame->pts = video_.lastPts + 1;
     video_.lastPts = frame->pts;
+    std::lock_guard<std::mutex> lock(writeMutex_);  // the meter reads it
     video_.frames++;
   }
   JobScope scope(job_);

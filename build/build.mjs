@@ -9,9 +9,9 @@
 // bindings' CMake reads the latter through FFMPEG_ROOT.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, statSync } from "node:fs";
 import { cpus } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { applyPatches } from "./patches.mjs";
 import { ROOT, TOOLS, target as getTarget, emsdk } from "./targets.mjs";
@@ -152,6 +152,9 @@ system = ${q(m.system)}
 cpu_family = ${q(m.cpu_family)}
 cpu = ${q(m.cpu)}
 endian = ${q(m.endian)}
+
+[properties]
+ffb_threads = ${T.family === "wasm" && !T.threads ? "false" : "true"}
 `;
   const path = join(OUT, "meson-cross.txt");
   writeFileSync(path, text);
@@ -190,6 +193,8 @@ const DEPS = {
         "-DWEBP_BUILD_ANIM_UTILS=OFF", "-DWEBP_BUILD_CWEBP=OFF", "-DWEBP_BUILD_DWEBP=OFF", "-DWEBP_BUILD_GIF2WEBP=OFF",
         "-DWEBP_BUILD_IMG2WEBP=OFF", "-DWEBP_BUILD_VWEBP=OFF", "-DWEBP_BUILD_WEBPINFO=OFF", "-DWEBP_BUILD_WEBPMUX=OFF",
         "-DWEBP_BUILD_EXTRAS=OFF", "-DWEBP_BUILD_LIBWEBPMUX=ON", "-DWEBP_USE_THREAD=" + (T.family === "wasm" && !T.threads ? "OFF" : "ON"),
+        // NDK clang folds libwebp's pow() probe, so its .pc would drop -lm a static link needs.
+        ...(T.family === "android" ? ["-DHAVE_MATH_LIBRARY=OFF"] : []),
       ]);
     },
     ffmpeg: ["--enable-libwebp"],
@@ -198,6 +203,7 @@ const DEPS = {
     license: "BSD-2-Clause",
     provides: ["libdav1d"],
     build() {
+      applyPatches("dav1d");
       meson("dav1d", ["-Denable_tools=false", "-Denable_tests=false", "-Denable_examples=false", ...(T.family === "wasm" ? ["-Denable_asm=false"] : [])]);
     },
     ffmpeg: ["--enable-libdav1d"],
@@ -230,16 +236,29 @@ const DEPS = {
       if (T.family === "wasm") args.push("--disable-multithread", "--disable-runtime-cpu-detect");
       if (T.family === "wasm" && T.threads) args.splice(args.indexOf("--disable-multithread"), 1);
       const extraCflags = T.family === "android" ? { CROSS: "", } : {};
+      // libvpx's darwin targets add their own -arch/-isysroot; generic-gnu (the
+      // arm64 simulator, which libvpx has no target for) needs ours.
+      const vpxOwnsFlags = T.family === "apple" && T.vpx !== "generic-gnu";
+      // Its nasm alignment check runs `readelf`, which macOS lacks: use the NDK's.
+      let pathEnv = {};
+      if (T.family === "android") {
+        const shim = join(OUT, "bin");
+        mkdirSync(shim, { recursive: true });
+        const readelf = join(dirname(T.ar), "llvm-readelf");
+        if (!existsSync(join(shim, "readelf"))) symlinkSync(readelf, join(shim, "readelf"));
+        pathEnv = { PATH: `${shim}:${process.env.PATH}` };
+      }
       run(join(VENDOR, "libvpx/configure"), args, {
         cwd: dir,
         env: {
           ...extraCflags,
-          // libvpx's darwin targets add their own -arch/-isysroot; it reads CFLAGS too.
-          CFLAGS: T.family === "apple" ? `-O3 -fPIC ${T.cflags.find((f) => f.startsWith("-m")) ?? ""}` : [...T.cflags].join(" "),
-          CXXFLAGS: T.family === "apple" ? `-O3 -fPIC ${T.cflags.find((f) => f.startsWith("-m")) ?? ""}` : [...T.cflags].join(" "),
-          LDFLAGS: T.family === "apple" ? "" : T.ldflags.join(" "),
+          ...pathEnv,
+          CFLAGS: vpxOwnsFlags ? `-O3 -fPIC ${T.cflags.find((f) => f.startsWith("-m")) ?? ""}` : [...T.cflags].join(" "),
+          CXXFLAGS: vpxOwnsFlags ? `-O3 -fPIC ${T.cflags.find((f) => f.startsWith("-m")) ?? ""}` : [...T.cflags].join(" "),
+          LDFLAGS: vpxOwnsFlags ? "" : T.ldflags.join(" "),
           ...(T.family === "apple" ? { CC: "clang", CXX: "clang++", AR: "ar", LD: "clang" } : {}),
           ...(T.family === "android" ? { LD: T.cc, AS: T.arch.startsWith("x86") ? "nasm" : T.cc } : {}),
+          ...(T.family === "wasm" ? { LD: T.cc } : {}),
         },
       });
       run("make", ["-j", JOBS], { cwd: dir });
@@ -260,7 +279,8 @@ const DEPS = {
         cwd: dir,
         // lame's 2017 configure misdetects STDC_HEADERS under modern clang and
         // falls back to bcopy; it has no declaration of it any more.
-        env: { CFLAGS: [...T.cflags, "-DSTDC_HEADERS=1", "-Wno-implicit-function-declaration"].join(" ") },
+        // On i686 it adds -mtune=native, the build machine's CPU; ours come after it and win.
+        env: { CFLAGS: [...T.cflags, "-DSTDC_HEADERS=1", "-Wno-implicit-function-declaration", ...(T.family === "android" && T.arch === "x86_32" ? ["-mtune=generic"] : [])].join(" ") },
       });
       run("make", ["-j", JOBS], { cwd: dir });
       run("make", ["install"], { cwd: dir });

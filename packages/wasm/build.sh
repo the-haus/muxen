@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Builds the WebAssembly module variants: ./build.sh [mt|st|all]
+set -euo pipefail
+cd "$(dirname "$0")"
+ROOT=$(cd ../.. && pwd)
+source "$ROOT/.tools/emsdk/emsdk_env.sh" >/dev/null 2>&1
+export EMSDK_PYTHON=${EMSDK_PYTHON:-$(command -v python3.14 || command -v python3)}
+for v in ${1:-mt st}; do
+  [ "$v" = all ] && set -- mt st && continue
+  emcmake cmake -S . -B "$ROOT/.build/wasm-binding-$v" -G Ninja -DCMAKE_MAKE_PROGRAM="$ROOT/.tools/py/bin/ninja" \
+    -DCMAKE_BUILD_TYPE=Release -DFFB_VARIANT="$v" -DFFB_DEBUG="${FFB_DEBUG:-OFF}" >/dev/null
+  "$ROOT/.tools/py/bin/ninja" -C "$ROOT/.build/wasm-binding-$v"
+  ls -la wasm/ffb-$v.*
+done

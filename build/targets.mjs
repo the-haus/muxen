@@ -142,7 +142,8 @@ function wasm({ name, threads }) {
   return () => {
     const { em } = emsdk();
     const thread = threads ? ["-pthread"] : [];
-    const flags = ["-O3", "-msimd128", ...thread];
+    // Wasm-native exceptions and setjmp (libvpx uses it), matching the module.
+    const flags = ["-O3", "-msimd128", "-fwasm-exceptions", "-sSUPPORT_LONGJMP=wasm", ...thread];
     return {
       name,
       family: "wasm",
@@ -157,7 +158,7 @@ function wasm({ name, threads }) {
       strip: "true",
       sysroot: join(em, "cache/sysroot"),
       cflags: flags,
-      ldflags: [...thread],
+      ldflags: ["-fwasm-exceptions", "-sSUPPORT_LONGJMP=wasm", ...thread],
       host: "wasm32-unknown-emscripten",
       cmake: [`-DCMAKE_TOOLCHAIN_FILE=${join(em, "cmake/Modules/Platform/Emscripten.cmake")}`],
       meson: { system: "emscripten", cpu_family: "wasm32", cpu: "wasm32", endian: "little" },
@@ -206,7 +207,7 @@ export const TARGETS = {
   "macos-arm64": apple({ name: "macos-arm64", sdk: "macosx", arch: "aarch64", minFlag: "-mmacosx-version-min=11.0", vpx: "arm64-darwin20-gcc" }),
   "macos-x64": apple({ name: "macos-x64", sdk: "macosx", arch: "x86_64", minFlag: "-mmacosx-version-min=11.0", vpx: "x86_64-darwin20-gcc" }),
   "ios-arm64": apple({ name: "ios-arm64", sdk: "iphoneos", arch: "aarch64", minFlag: "-miphoneos-version-min=15.1", mesonSystem: "ios", vpx: "arm64-darwin-gcc" }),
-  "ios-sim-arm64": apple({ name: "ios-sim-arm64", sdk: "iphonesimulator", arch: "aarch64", minFlag: "-mios-simulator-version-min=15.1", mesonSystem: "ios", vpx: "arm64-iphonesimulator-gcc", simulator: true }),
+  "ios-sim-arm64": apple({ name: "ios-sim-arm64", sdk: "iphonesimulator", arch: "aarch64", minFlag: "-mios-simulator-version-min=15.1", mesonSystem: "ios", vpx: "generic-gnu", simulator: true }),
   "ios-sim-x64": apple({ name: "ios-sim-x64", sdk: "iphonesimulator", arch: "x86_64", minFlag: "-mios-simulator-version-min=15.1", mesonSystem: "ios", vpx: "x86_64-iphonesimulator-gcc", simulator: true }),
   "android-arm64": android({ name: "android-arm64", abi: "arm64-v8a", arch: "aarch64", clangTriple: "aarch64-linux-android", vpx: "arm64-android-gcc" }),
   "android-arm": android({ name: "android-arm", abi: "armeabi-v7a", arch: "arm", clangTriple: "armv7a-linux-androideabi", vpx: "armv7-android-gcc" }),

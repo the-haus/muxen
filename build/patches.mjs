@@ -26,6 +26,30 @@ const PATCHES = [
     replace: "elif cpu_family in ['riscv64', 'wasm32']",
     done: "elif cpu_family in ['riscv64', 'wasm32']",
   })),
+  {
+    lib: "openh264",
+    file: "meson.build",
+    why: "The single-threaded wasm build must not link pthreads (meson's threads dependency adds -pthread on emscripten).",
+    find: "deps = [dependency('threads')]",
+    replace: "deps = meson.get_external_property('ffb_threads', true) ? [dependency('threads')] : []",
+    done: "meson.get_external_property('ffb_threads', true)",
+  },
+  {
+    lib: "dav1d",
+    file: "meson.build",
+    why: "As for openh264: no -pthread in the single-threaded wasm build. dav1d with one thread never starts one.",
+    find: "    thread_dependency = dependency('threads')",
+    replace: "    thread_dependency = meson.get_external_property('ffb_threads', true) ? dependency('threads') : declare_dependency()",
+    done: "meson.get_external_property('ffb_threads', true)",
+  },
+  {
+    lib: "openh264",
+    file: "codec/meson.build",
+    why: "Its console tools need sem_timedwait, which single-threaded emscripten lacks; only the library is wanted.",
+    find: "if not ['android', 'ios'].contains(system)",
+    replace: "if not ['android', 'ios', 'emscripten'].contains(system)",
+    done: "'emscripten'].contains(system)",
+  },
 ];
 
 export function applyPatches(lib) {

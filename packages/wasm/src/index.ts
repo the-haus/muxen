@@ -84,6 +84,10 @@ function threaded(): boolean {
   return typeof SharedArrayBuffer !== "undefined" && (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated === true;
 }
 
+function threadsPerJob(): number {
+  return Math.min(cores(), config.threadsPerJob ?? 8);
+}
+
 function cores(): number {
   const n = typeof navigator !== "undefined" ? navigator.hardwareConcurrency : 4;
   return Math.max(1, n || 4);
@@ -131,7 +135,11 @@ class Host {
     this.ready.catch(() => {}).finally(() => { this.starting = false; this.hold(); });
     // Listening for messages refs a Node worker again: only starting up and pending requests may hold the process.
     this.hold();
-    this.send({ t: "init", variant, ...(config.wasmBase ? { base: config.wasmBase } : {}) });
+    // Threads a job starts: itself, its decoder's and its scaler's. Their Web
+    // Workers start in the background once the module is ready, rather than
+    // in the middle of the first job (~40 ms each).
+    const warm = variant === "mt" ? 2 * threadsPerJob() + 2 : 0;
+    this.send({ t: "init", variant, ...(config.wasmBase ? { base: config.wasmBase } : {}), ...(warm ? { warm } : {}) });
   }
 
   /** Stops now if idle, else when its last job ends. */
@@ -366,7 +374,7 @@ function isFileHandle(v: unknown): v is FileSystemFileHandle {
 
 function workerJob(job: NativeJob): WorkerJob {
   return {
-    threads: job.threads || (threaded() ? Math.min(cores(), config.threadsPerJob ?? 8) : 1),
+    threads: job.threads || (threaded() ? threadsPerJob() : 1),
     progressInterval: job.progressInterval,
     logLevel: job.logLevel,
     progress: !!job.onProgress,

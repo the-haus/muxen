@@ -1,10 +1,17 @@
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
 #include <cstdarg>
 #include <cstdio>
 #include <mutex>
 #include <sstream>
+#include <thread>
 
 #include "internal.hpp"
+
+extern "C" {
+#include <libavutil/cpu.h>
+}
 
 namespace ffb {
 
@@ -201,6 +208,7 @@ static int64_t seekPacket(void* o, int64_t offset, int whence) {
 }
 
 static constexpr int kIoBuffer = 256 * 1024;
+static constexpr int64_t kWavProbe = 64 * 1024;
 
 InputFile::InputFile(Job& j, const Input& input, bool findStreamInfo) : job(j) {
   fmt = avformat_alloc_context();
@@ -260,6 +268,10 @@ InputFile::InputFile(Job& j, const Input& input, bool findStreamInfo) : job(j) {
     check(job, ret, Code::InvalidInput, "can't open the input");
   }
   if (findStreamInfo) {
+    // A 16-bit PCM WAV may hold DTS or AC-3 in disguise, so FFmpeg holds back
+    // its first 32 packets (~0.5 MB) and re-probes them each time the buffer
+    // doubles: ~10 ms for every WAV. 64 KiB is still dozens of DTS/AC-3 frames.
+    if (!std::strcmp(fmt->iformat->name, "wav") && fmt->probesize > kWavProbe) fmt->probesize = kWavProbe;
     ret = avformat_find_stream_info(fmt, nullptr);
     if (ret < 0) check(job, ret, Code::InvalidInput, "can't read the streams");
   }
@@ -551,13 +563,11 @@ bool relocateMoov(std::vector<uint8_t>& mp4) {
 
   std::vector<uint8_t> box(mp4.begin() + moov.start, mp4.begin() + moov.start + moov.size);
   if (!shiftOffsets(box.data(), 0, box.size(), moov.size)) return false;
-  std::vector<uint8_t> out;
-  out.reserve(len);
-  out.insert(out.end(), mp4.begin(), mp4.begin() + firstMdat);
-  out.insert(out.end(), box.begin(), box.end());
-  out.insert(out.end(), mp4.begin() + firstMdat, mp4.begin() + moov.start);
-  out.insert(out.end(), mp4.begin() + moov.start + moov.size, mp4.end());
-  mp4.swap(out);
+  // In place: the media moves up by the moov's size, over where the moov was,
+  // and the moov goes in front of it. No second buffer the size of the file.
+  uint8_t* p = mp4.data();
+  std::memmove(p + firstMdat + moov.size, p + firstMdat, moov.start - firstMdat);
+  std::memcpy(p + firstMdat, box.data(), box.size());
   return true;
 }
 
@@ -664,12 +674,117 @@ std::string fmtDouble(double v) {
   return s.str();
 }
 
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
+#define FFB_SLICE_POOL 1
+#endif
+
+// A filter graph's slice threads, started the first time a filter splits its
+// work (transpose, flips, user filters…). FFmpeg's own pool starts them with
+// the graph, and most of our graphs never use them: scaling has its own
+// threads. Per job that was one idle thread per core and graph: cheap
+// natively, a whole Web Worker each in the browser.
+class SlicePool {
+ public:
+  explicit SlicePool(int threads) : threads_(threads) {}
+  ~SlicePool() {
+#ifdef FFB_SLICE_POOL
+    {
+      std::lock_guard<std::mutex> l(m_);
+      stop_ = true;
+    }
+    start_.notify_all();
+    for (auto& t : workers_) t.join();
+#endif
+  }
+
+  static int execute(AVFilterContext* ctx, avfilter_action_func* func, void* arg, int* ret, int nbJobs) {
+    return static_cast<SlicePool*>(ctx->graph->opaque)->run(ctx, func, arg, ret, nbJobs);
+  }
+
+ private:
+  int run(AVFilterContext* ctx, avfilter_action_func* func, void* arg, int* ret, int nbJobs) {
+#ifdef FFB_SLICE_POOL
+    if (nbJobs > 1 && threads_ > 1) {
+      if (workers_.empty())
+        for (int i = 1; i < std::min(threads_, 64); i++) workers_.emplace_back([this] { loop(); });
+      {
+        std::lock_guard<std::mutex> l(m_);
+        ctx_ = ctx;
+        func_ = func;
+        arg_ = arg;
+        ret_ = ret;
+        nbJobs_ = nbJobs;
+        next_ = 0;
+        busy_ = static_cast<int>(workers_.size());
+        generation_++;
+      }
+      start_.notify_all();
+      work();
+      // Every worker takes part in every batch, so none is left over to grab
+      // jobs of the next one.
+      std::unique_lock<std::mutex> l(m_);
+      done_.wait(l, [this] { return busy_ == 0; });
+      return 0;
+    }
+#endif
+    for (int j = 0; j < nbJobs; j++) {
+      int r = func(ctx, arg, j, nbJobs);
+      if (ret) ret[j] = r;
+    }
+    return 0;
+  }
+
+#ifdef FFB_SLICE_POOL
+  void work() {
+    for (int j; (j = next_.fetch_add(1)) < nbJobs_;) {
+      int r = func_(ctx_, arg_, j, nbJobs_);
+      if (ret_) ret_[j] = r;
+    }
+  }
+  void loop() {
+    uint64_t seen = 0;
+    while (true) {
+      {
+        std::unique_lock<std::mutex> l(m_);
+        start_.wait(l, [&] { return stop_ || generation_ != seen; });
+        if (stop_) return;
+        seen = generation_;
+      }
+      work();
+      std::lock_guard<std::mutex> l(m_);
+      if (--busy_ == 0) done_.notify_one();
+    }
+  }
+
+  std::mutex m_;
+  std::condition_variable start_, done_;
+  std::vector<std::thread> workers_;
+  AVFilterContext* ctx_ = nullptr;
+  avfilter_action_func* func_ = nullptr;
+  void* arg_ = nullptr;
+  int* ret_ = nullptr;
+  int nbJobs_ = 0;
+  std::atomic<int> next_{0};
+  int busy_ = 0;
+  uint64_t generation_ = 0;
+  bool stop_ = false;
+#endif
+  int threads_;
+};
+
 Graph buildGraph(Job& job, const std::string& srcName, const std::string& srcArgs, const std::string& sinkName,
                  const std::string& chain, int colorspace, int range) {
   Graph g;
   g.graph.reset(avfilter_graph_alloc());
   if (!g.graph) throw Error(Code::Internal, "out of memory");
-  g.graph->nb_threads = job.threads;
+  // FFmpeg resolves "auto" only when it starts its own pool: as it would.
+  int threads = job.threads > 0 ? job.threads : std::min(av_cpu_count() + 1, 16);
+  g.graph->nb_threads = threads;
+  if (threads > 1) {
+    g.pool = std::make_shared<SlicePool>(threads);
+    g.graph->opaque = g.pool.get();
+    g.graph->execute = &SlicePool::execute;
+  }
   JobScope scope(job);
   int ret = avfilter_graph_create_filter(&g.src, avfilter_get_by_name(srcName.c_str()), "in", srcArgs.c_str(), nullptr, g.graph.get());
   check(job, ret, Code::Internal, "filter source (" + srcArgs + ")");

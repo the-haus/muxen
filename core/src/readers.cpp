@@ -72,7 +72,12 @@ class StreamReader : public Reader {
         sentEof_ = true;
         continue;
       }
-      if (pkt_->stream_index == idx_) avcodec_send_packet(dec_.get(), pkt_.get());
+      if (pkt_->stream_index == idx_) {
+        // Frames before `start` are trimmed away: don't decode the ones nothing refers to.
+        if (type_ == AVMEDIA_TYPE_VIDEO && start_ && *start_ > 0 && dec_->skip_frame != AVDISCARD_NONKEY)
+          skipNonRefBefore(dec_.get(), pkt_.get(), st_, base_ + *start_ - 0.5);
+        avcodec_send_packet(dec_.get(), pkt_.get());
+      }
       av_packet_unref(pkt_.get());
     }
   }

@@ -193,6 +193,15 @@ inline double toSeconds(int64_t ts, AVRational tb) {
   return static_cast<double>(ts) * av_q2d(tb);
 }
 
+/// Before decoding `pkt`: frames nothing else refers to (most B-frames) are
+/// skipped while the packet's time is before `before` (seconds, the stream's
+/// own clock). For decoding up to a seek target whose earlier frames are
+/// thrown away: what is kept decodes exactly as it would have. h264, hevc, av1.
+inline void skipNonRefBefore(AVCodecContext* dec, const AVPacket* pkt, const AVStream* st, double before) {
+  double t = !pkt || pkt->pts == AV_NOPTS_VALUE ? NAN : toSeconds(pkt->pts, st->time_base);
+  dec->skip_frame = std::isfinite(t) && t < before ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
+}
+
 /// Codec names TS uses ("h264", "aac", "opus"…) → an encoder this build has,
 /// honouring hardware: "prefer" | "require" | "never".
 const AVCodec* findEncoder(const std::string& codec, const std::string& hardware, AVMediaType type);
@@ -200,7 +209,10 @@ const AVCodec* findEncoder(const std::string& codec, const std::string& hardware
 // ---------------------------------------------------------------------------
 // Filter graphs
 
+class SlicePool;
+
 struct Graph {
+  std::shared_ptr<SlicePool> pool;  // before `graph`: outlives it
   GraphPtr graph;
   AVFilterContext* src = nullptr;
   AVFilterContext* sink = nullptr;

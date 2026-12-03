@@ -7,6 +7,7 @@ import { JOBS, median } from "./jobs.mjs";
 const runs = Number(process.argv[2] ?? 9);
 const hasCli = spawnSync("ffmpeg", ["-version"]).status === 0;
 console.log(`FFmpeg ${ff.ffmpegVersion()} · Node ${process.version} · ${process.platform}-${process.arch} · median of ${runs}\n`);
+const keep = setInterval(() => {}, 1000); // a pending reader alone doesn't hold the event loop open
 console.log("| job | bindings | ffmpeg CLI | |\n| --- | ---: | ---: | ---: |");
 for (const job of JOBS.filter((j) => !j.platform || j.platform === process.platform)) {
   await job.api(ff); // warm
@@ -22,3 +23,4 @@ for (const job of JOBS.filter((j) => !j.platform || j.platform === process.platf
   const m = median(a);
   console.log(`| ${job.name} | ${m.toFixed(1)} ms | ${c ? c.toFixed(1) + " ms" : "–"} | ${c ? (c / m).toFixed(1) + "×" : ""} |`);
 }
+clearInterval(keep);

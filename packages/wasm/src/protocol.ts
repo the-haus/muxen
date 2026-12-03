@@ -20,7 +20,7 @@ export interface WorkerJob {
 }
 
 export type ToWorker =
-  | { t: "init"; variant: "mt" | "st"; base?: string }
+  | { t: "init"; variant: "mt" | "st"; base?: string; warm?: number }
   | { t: "caps"; id: number }
   | { t: "run"; id: number; task: string; inputs: WorkerInput[]; output: WorkerOutput | null; options: string; job: WorkerJob }
   | { t: "cancel"; id: number }

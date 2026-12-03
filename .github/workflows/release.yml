@@ -154,7 +154,8 @@ jobs:
             if tar -xzOf "$t" package/package.json | grep '"workspace:' >/dev/null; then echo "::error::$t has a workspace: specifier"; exit 1; fi
           done
       - name: npm publish --dry-run
-        run: for t in tarballs/*.tgz; do npm publish "$t" --access public --dry-run; done
+        # ./ because npm reads a bare dir/file.tgz as a GitHub user/repo.
+        run: for t in tarballs/*.tgz; do npm publish "./$t" --access public --dry-run; done
       - uses: actions/upload-artifact@v4
         with:
           name: tarballs
@@ -188,7 +189,7 @@ jobs:
             if npm view "$name@$version" version >/dev/null 2>&1; then
               echo "$name@$version is already on npm"; return
             fi
-            npm publish "$t" --access public --provenance
+            npm publish "./$t" --access public --provenance   # ./ or npm reads it as a GitHub repo
           }
           for t in tarballs/muxen-node-*-*.tgz; do publish "$t"; done   # the platform addons
           publish tarballs/muxen-core-*.tgz

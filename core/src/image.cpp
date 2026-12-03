@@ -138,7 +138,9 @@ Result thumbnail(Job& job, const Input& input, const std::string& options) {
   ImageCodec ic = imageCodec(format, alpha);
 
   std::vector<std::string> chain;
+  chain.push_back(deinterlaceFilter(st->codecpar));
   if (representative) chain.push_back("thumbnail=n=48");
+  if (isHdr(st->codecpar)) chain.push_back(toneMapFilter());  // pictures are 8-bit SDR
   if (rot) chain.push_back(rotationFilter(rot));
   chain.push_back(fitFilter(size.w, size.h, opt<std::string>(o, "fit", "inside")));
   chain.push_back("setsar=1");

@@ -651,7 +651,7 @@ std::string fmtDouble(double v) {
 }
 
 Graph buildGraph(Job& job, const std::string& srcName, const std::string& srcArgs, const std::string& sinkName,
-                 const std::string& chain) {
+                 const std::string& chain, int colorspace, int range) {
   Graph g;
   g.graph.reset(avfilter_graph_alloc());
   if (!g.graph) throw Error(Code::Internal, "out of memory");
@@ -661,6 +661,8 @@ Graph buildGraph(Job& job, const std::string& srcName, const std::string& srcArg
   check(job, ret, Code::Internal, "filter source (" + srcArgs + ")");
   g.sink = avfilter_graph_alloc_filter(g.graph.get(), avfilter_get_by_name(sinkName.c_str()), "out");
   if (!g.sink) throw Error(Code::Internal, "out of memory");
+  if (colorspace >= 0) check(job, av_opt_set_array(g.sink, "colorspaces", AV_OPT_SEARCH_CHILDREN, 0, 1, AV_OPT_TYPE_INT, &colorspace), Code::Internal, "filter sink");
+  if (range >= 0) check(job, av_opt_set_array(g.sink, "colorranges", AV_OPT_SEARCH_CHILDREN, 0, 1, AV_OPT_TYPE_INT, &range), Code::Internal, "filter sink");
   check(job, avfilter_init_dict(g.sink, nullptr), Code::Internal, "filter sink");
 
   AVFilterInOut* outputs = avfilter_inout_alloc();
@@ -712,12 +714,26 @@ std::string rotationFilter(int rot) {
   return "null";
 }
 
+bool isHdr(const AVCodecParameters* p) {
+  return p->color_trc == AVCOL_TRC_SMPTE2084 || p->color_trc == AVCOL_TRC_ARIB_STD_B67;
+}
+
+std::string toneMapFilter() {
+  return "scale=out_transfer=bt709:out_primaries=bt709:out_color_matrix=bt709:out_range=tv";
+}
+
+std::string deinterlaceFilter(const AVCodecParameters* p) {
+  bool interlaced = p->field_order == AV_FIELD_TT || p->field_order == AV_FIELD_BB || p->field_order == AV_FIELD_TB ||
+                    p->field_order == AV_FIELD_BT;
+  return interlaced ? "bwdif=mode=send_frame:deint=interlaced" : "";
+}
+
 std::string fitFilter(int w, int h, const std::string& fit) {
   std::string W = std::to_string(w), H = std::to_string(h);
-  if (fit == "cover") return "scale=" + W + ":" + H + ":force_original_aspect_ratio=increase:flags=bicubic,crop=" + W + ":" + H;
+  if (fit == "cover") return "scale=" + W + ":" + H + ":force_original_aspect_ratio=increase:reset_sar=1:flags=bicubic,crop=" + W + ":" + H;
   if (fit == "fill") return "scale=" + W + ":" + H + ":flags=bicubic";
   if (fit == "contain")
-    return "scale=" + W + ":" + H + ":force_original_aspect_ratio=decrease:flags=bicubic,pad=" + W + ":" + H + ":(ow-iw)/2:(oh-ih)/2:color=black";
+    return "scale=" + W + ":" + H + ":force_original_aspect_ratio=decrease:reset_sar=1:flags=bicubic,pad=" + W + ":" + H + ":(ow-iw)/2:(oh-ih)/2:color=black";
   return "scale=" + W + ":" + H + ":flags=bicubic";
 }
 

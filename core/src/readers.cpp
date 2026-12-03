@@ -167,7 +167,9 @@ class FrameReader final : public StreamReader {
 
   std::string sourceArgs() override { return videoSourceArgs(dec_.get(), st_->time_base); }
   std::string chain() override {
-    std::vector<std::string> f{trimFilter("trim")};
+    std::vector<std::string> f{trimFilter("trim"), deinterlaceFilter(st_->codecpar)};
+    const AVPixFmtDescriptor* d = av_pix_fmt_desc_get(pix_);
+    if (isHdr(st_->codecpar) && d && d->comp[0].depth <= 8) f.push_back(toneMapFilter());  // 8-bit frames are SDR
     if (rotation_) f.push_back(rotationFilter(rotation_));
     f.push_back(fitFilter(width_, height_, fit_ == "inside" ? "fill" : fit_));
     f.push_back("setsar=1");

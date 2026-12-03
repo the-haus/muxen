@@ -282,6 +282,11 @@ struct OutVideo {
   int64_t lastPts = INT64_MIN;
   int64_t frames = 0;
   bool palette = false;
+  bool toneMap = false;  // HDR source, SDR output
+  int sinkColorspace = -1, sinkRange = -1;  // what the filter graph must deliver: the encoder's tags
+  // pts → duration of frames sent, for encoders that leave packet durations
+  // out (VideoToolbox): without them the last frame wouldn't count.
+  std::map<int64_t, int64_t> durations;
 };
 
 struct OutAudio {
@@ -663,8 +668,16 @@ void Engine::openVideoEncoder(InputFile& in, AVStream* ist) {
     const AVCodec* codec = candidates[i].codec;
     CodecPtr c(avcodec_alloc_context3(codec));
     if (!c) throw Error(Code::Internal, "out of memory");
-    AVPixelFormat pf = choosePixFmt(codec, c.get(), static_cast<AVPixelFormat>(ist->codecpar->format), v.pixelFormat,
-                                    tenBit && std::string(codec->name).find("hevc") != std::string::npos);
+    AVPixelFormat pf;
+    try {
+      pf = choosePixFmt(codec, c.get(), static_cast<AVPixelFormat>(ist->codecpar->format), v.pixelFormat,
+                        tenBit && std::string(codec->name).find("hevc") != std::string::npos);
+    } catch (const Error& e) {
+      // A pixel format the hardware encoder can't take: the software one may.
+      if (e.code != Code::Unsupported || i + 1 >= candidates.size()) throw;
+      job_.log(AV_LOG_VERBOSE, std::string("ffb: ") + e.what() + "; trying the next encoder");
+      continue;
+    }
     const AVPixFmtDescriptor* pd = av_pix_fmt_desc_get(pf);
     bool needsEven = pd && (pd->log2_chroma_w > 0 || pd->log2_chroma_h > 0);
     auto [w, h] = targetSize(sw, sh, v, needsEven);
@@ -682,6 +695,9 @@ void Engine::openVideoEncoder(InputFile& in, AVStream* ist) {
     else c->time_base = {1, 90000};
     if (name.find("mpeg4") != std::string::npos || name == "h263") c->time_base = av_inv_q(video_.frameRate);
     c->gop_size = std::max(1, static_cast<int>(std::lround(fps * v.keyframeInterval)));
+    // Frame durations are rescaled to the encoder's time base (pullVideo): let
+    // the packets carry them, so the last frame counts and VFR stays exact.
+    c->flags |= AV_CODEC_FLAG_FRAME_DURATION;
     c->thread_count = job_.threads;
     // Keep the source's colour description.
     c->color_range = ist->codecpar->color_range;
@@ -693,12 +709,25 @@ void Engine::openVideoEncoder(InputFile& in, AVStream* ist) {
       bool rgb = cd && (cd->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL));
       if (!rgb) c->color_range = pf == AV_PIX_FMT_YUVJ420P ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
     }
-    if (!tenBit && (c->color_trc == AVCOL_TRC_SMPTE2084 || c->color_trc == AVCOL_TRC_ARIB_STD_B67)) {
-      // Writing HDR as 8-bit SDR: don't label it HDR.
-      c->color_trc = AVCOL_TRC_UNSPECIFIED;
-      c->color_primaries = AVCOL_PRI_UNSPECIFIED;
-      c->colorspace = AVCOL_SPC_UNSPECIFIED;
+    const AVPixFmtDescriptor* od = av_pix_fmt_desc_get(pf);
+    bool outRgb = od && (od->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL));
+    // HDR stays HDR only as 10-bit HEVC; anything else is tone mapped to SDR BT.709.
+    bool toneMap = isHdr(ist->codecpar) && !(od && od->comp[0].depth > 8 && name.find("hevc") != std::string::npos);
+    if (toneMap) {
+      c->color_trc = outRgb ? AVCOL_TRC_IEC61966_2_1 : AVCOL_TRC_BT709;
+      c->color_primaries = AVCOL_PRI_BT709;
+      c->colorspace = outRgb ? AVCOL_SPC_RGB : AVCOL_SPC_BT709;
+      c->color_range = outRgb ? AVCOL_RANGE_UNSPECIFIED : AVCOL_RANGE_MPEG;
     }
+    // An RGB source (PNG, GIF) encoded as YUV: BT.709, limited range (the RGB
+    // matrix tag doesn't apply, and VP9 refuses it with 4:2:0).
+    const AVPixFmtDescriptor* sdesc = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(ist->codecpar->format));
+    bool srcRgb = ist->codecpar->color_space == AVCOL_SPC_RGB || (sdesc && (sdesc->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL)));
+    if (srcRgb && !outRgb) {
+      c->colorspace = AVCOL_SPC_BT709;
+      if (pf != AV_PIX_FMT_YUVJ420P) c->color_range = AVCOL_RANGE_MPEG;
+    }
+    if (outRgb) c->colorspace = c->colorspace == AVCOL_SPC_RGB ? AVCOL_SPC_RGB : AVCOL_SPC_UNSPECIFIED;
     // MediaCodec makes a global header by encoding a dummy frame, sending EOS
     // and flushing; Codec2's software encoders never take input again after
     // that. MP4 and Matroska read the parameter sets from the first packet.
@@ -726,6 +755,11 @@ void Engine::openVideoEncoder(InputFile& in, AVStream* ist) {
     video_.height = h;
     video_.pixFmt = pf;
     video_.palette = pf == AV_PIX_FMT_PAL8;
+    video_.toneMap = toneMap;
+    if (!outRgb && !video_.palette) {
+      video_.sinkColorspace = video_.enc->colorspace != AVCOL_SPC_UNSPECIFIED ? video_.enc->colorspace : -1;
+      video_.sinkRange = video_.enc->color_range != AVCOL_RANGE_UNSPECIFIED ? video_.enc->color_range : -1;
+    }
     video_.st = avformat_new_stream(out_->fmt, nullptr);
     check(job_, avcodec_parameters_from_context(video_.st->codecpar, video_.enc.get()), Code::Internal, "video parameters");
     if (video_.enc->codec_id == AV_CODEC_ID_HEVC && isMovFamily(of)) video_.st->codecpar->codec_tag = MKTAG('h', 'v', 'c', '1');
@@ -832,6 +866,9 @@ std::string Engine::videoChain(InputFile& in, AVStream* ist, double base, const 
     f.push_back(t);
   }
   f.push_back("setpts=PTS-" + fmtDouble(base + seg.start.value_or(0)) + "/TB");
+  std::string deint = deinterlaceFilter(ist->codecpar);
+  if (!deint.empty()) f.push_back(deint);
+  if (video_.toneMap && isHdr(ist->codecpar)) f.push_back(toneMapFilter());
   int rot = v.autoRotate ? InputFile::rotation(ist) : 0;
   if (rot) f.push_back(rotationFilter(rot));
   if (!v.filter.empty()) f.push_back(v.filter);
@@ -840,13 +877,13 @@ std::string Engine::videoChain(InputFile& in, AVStream* ist, double base, const 
   int W = video_.width, H = video_.height;
   std::string flags = ":flags=bicubic";
   if (v.fit == "cover" && v.width && v.height) {
-    f.push_back("scale=" + std::to_string(W) + ":" + std::to_string(H) + ":force_original_aspect_ratio=increase" + flags);
+    f.push_back("scale=" + std::to_string(W) + ":" + std::to_string(H) + ":force_original_aspect_ratio=increase:reset_sar=1" + flags);
     f.push_back("crop=" + std::to_string(W) + ":" + std::to_string(H));
   } else if (v.fit == "fill") {
     f.push_back("scale=" + std::to_string(W) + ":" + std::to_string(H) + flags);
   } else {
     // inside / contain, and every later segment of a join: letterbox to W×H.
-    f.push_back("scale=" + std::to_string(W) + ":" + std::to_string(H) + ":force_original_aspect_ratio=decrease" + flags);
+    f.push_back("scale=" + std::to_string(W) + ":" + std::to_string(H) + ":force_original_aspect_ratio=decrease:reset_sar=1" + flags);
     f.push_back("pad=" + std::to_string(W) + ":" + std::to_string(H) + ":(ow-iw)/2:(oh-ih)/2:color=black");
   }
   f.push_back("setsar=1");
@@ -890,6 +927,13 @@ std::string Engine::audioChain(AVStream* ist, double base, const Segment& seg) c
 void Engine::write(AVPacket* pkt, AVStream* st, AVRational from) {
   std::lock_guard<std::mutex> lock(writeMutex_);
   pkt->stream_index = st->index;
+  if (st == video_.st && !video_.copy && pkt->pts != AV_NOPTS_VALUE) {
+    auto it = video_.durations.find(pkt->pts);
+    if (it != video_.durations.end()) {
+      if (pkt->duration <= 0) pkt->duration = it->second;
+      video_.durations.erase(it);
+    }
+  }
   av_packet_rescale_ts(pkt, from, st->time_base);
   double t = toSeconds(pkt->pts != AV_NOPTS_VALUE ? pkt->pts + pkt->duration : pkt->dts, st->time_base);
   if (std::isfinite(t)) lastTime_ = std::max(lastTime_, t);
@@ -939,6 +983,8 @@ void Engine::encodeVideoNow(AVFrame* frame) {
     video_.lastPts = frame->pts;
     std::lock_guard<std::mutex> lock(writeMutex_);  // the meter reads it
     video_.frames++;
+    if (frame->duration > 0) video_.durations[frame->pts] = frame->duration;
+    if (video_.durations.size() > 512) video_.durations.erase(video_.durations.begin());  // dropped frames
   }
   JobScope scope(job_);
   sendFrame(enc, video_.st, frame, "encoding video");
@@ -1076,7 +1122,7 @@ void Engine::runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const S
   if (vst && video_.enc) {
     vdec = openDecoder(job_, vst);
     std::string args = videoSourceArgs(vdec.get(), vst->time_base);
-    vg = buildGraph(job_, "buffer", args, "buffersink", videoChain(in, vst, base, seg));
+    vg = buildGraph(job_, "buffer", args, "buffersink", videoChain(in, vst, base, seg), video_.sinkColorspace, video_.sinkRange);
   }
   if (ast && audio_.enc) {
     adec = openDecoder(job_, ast);

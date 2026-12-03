@@ -206,12 +206,21 @@ struct Graph {
 };
 
 /// buffer|abuffer → chain → buffersink|abuffersink. An empty chain passes through.
+/// `colorspace`/`range` ≥ 0 make the sink (and so the graph) deliver frames
+/// with that matrix and range: what the encoder's tags say.
 Graph buildGraph(Job& job, const std::string& srcName, const std::string& srcArgs, const std::string& sinkName,
-                 const std::string& chain);
+                 const std::string& chain, int colorspace = -1, int range = -1);
 std::string videoSourceArgs(const AVCodecContext* dec, AVRational timeBase);
 std::string audioSourceArgs(AVCodecContext* dec, AVRational timeBase);
 /// transpose/flip filters that undo a clockwise display rotation.
 std::string rotationFilter(int rotation);
+/// PQ or HLG: HDR that needs tone mapping to be shown on an SDR display.
+bool isHdr(const AVCodecParameters* p);
+/// Tone maps HDR (PQ/HLG, BT.2020) to SDR BT.709, limited range, through swscale.
+std::string toneMapFilter();
+/// bwdif for a stream coded interlaced (it touches only frames flagged
+/// interlaced), else "".
+std::string deinterlaceFilter(const AVCodecParameters* p);
 /// scale/crop/pad filters fitting a frame into width×height.
 std::string fitFilter(int width, int height, const std::string& fit);
 std::string fmtDouble(double v);

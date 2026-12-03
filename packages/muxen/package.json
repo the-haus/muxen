@@ -90,5 +90,8 @@
   "devDependencies": {
     "@muxen/node": "workspace:*",
     "@muxen/web": "workspace:*"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

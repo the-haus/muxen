@@ -72,5 +72,8 @@
   "devDependencies": {
     "nitrogen": "0.37.2",
     "react-native-nitro-modules": "0.37.2"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

@@ -558,7 +558,11 @@ AVPixelFormat choosePixFmt(const AVCodec* codec, const AVCodecContext* encCtx, A
                  name == "libwebp_anim" || name == "ffv1" || name == "rawvideo" || name.find("prores") != std::string::npos;
   if (!picture) {
     // Delivery codecs: 4:2:0, which every player decodes; 10-bit for HDR.
+    // VideoToolbox encodes from biplanar NV12: given planar yuv420p it converts
+    // every frame itself first (a 30 s 1080p→720p job: ~27% slower).
+    bool vt = name.find("videotoolbox") != std::string::npos;
     std::vector<AVPixelFormat> prefs = tenBit ? std::vector<AVPixelFormat>{AV_PIX_FMT_P010LE, AV_PIX_FMT_YUV420P10LE, AV_PIX_FMT_YUV420P, AV_PIX_FMT_NV12}
+                                       : vt   ? std::vector<AVPixelFormat>{AV_PIX_FMT_NV12, AV_PIX_FMT_YUV420P}
                                               : std::vector<AVPixelFormat>{AV_PIX_FMT_YUV420P, AV_PIX_FMT_NV12};
     for (auto f : prefs) if (supported(f)) return f;
   }

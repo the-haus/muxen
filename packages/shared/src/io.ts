@@ -7,7 +7,7 @@
  */
 
 import type { NativeInput, PreparedOutput } from "./engine.js";
-import { InvalidArgumentError } from "./errors.js";
+import { InvalidArgumentError, IoError } from "./errors.js";
 import type { ByteSink, InputSource, OutputTarget, RandomAccessSource } from "./types.js";
 
 export function isBlob(v: unknown): v is Blob {
@@ -185,13 +185,13 @@ export async function httpInput(url: string, format?: string, init?: RequestInit
       async read(offset, length) {
         const end = Math.min(size, offset + length) - 1;
         const r = await fetch(url, { ...init, headers: { ...(init?.headers as Record<string, string> | undefined), Range: `bytes=${offset}-${end}` } });
-        if (!r.ok) throw new Error(`IO: HTTP ${r.status} reading ${url}`);
+        if (!r.ok) throw new IoError(`HTTP ${r.status} reading ${url}`);
         return new Uint8Array(await r.arrayBuffer());
       },
     };
   }
   const res = await fetch(url, init);
-  if (!res.ok || !res.body) throw new InvalidArgumentError(`HTTP ${res.status} for ${url}`);
+  if (!res.ok || !res.body) throw new IoError(`HTTP ${res.status} for ${url}`);
   return { kind: "stream", ...streamReader(res.body), ...(size > 0 ? { size } : {}), ...fmt };
 }
 

@@ -22,6 +22,10 @@
 
 #include "internal.hpp"
 
+extern "C" {
+#include <libavutil/time.h>
+}
+
 #if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
 #include <thread>
 #define FFB_PIPELINE 1
@@ -429,6 +433,7 @@ class Engine {
   void padAudioTo(int64_t pts);
   void sendAudio(bool flush);
   void drainEncoder(AVCodecContext* enc, AVStream* st);
+  void sendFrame(AVCodecContext* enc, AVStream* st, AVFrame* frame, const char* what);
   void write(AVPacket* pkt, AVStream* st, AVRational from);
   void checkOutputLimit();
 
@@ -931,19 +936,51 @@ void Engine::encodeVideoNow(AVFrame* frame) {
     video_.frames++;
   }
   JobScope scope(job_);
-  int ret = avcodec_send_frame(enc, frame);
-  if (ret == AVERROR_EOF) return;
-  check(job_, ret, Code::Internal, "encoding video");
-  drainEncoder(enc, video_.st);
+  sendFrame(enc, video_.st, frame, "encoding video");
 }
 
 void Engine::encodeAudio(AVFrame* frame) {
   AVCodecContext* enc = audio_.enc.get();
   JobScope scope(job_);
-  int ret = avcodec_send_frame(enc, frame);
-  if (ret == AVERROR_EOF) return;
-  check(job_, ret, Code::Internal, "encoding audio");
-  drainEncoder(enc, audio_.st);
+  sendFrame(enc, audio_.st, frame, "encoding audio");
+}
+
+// Hardware encoders (MediaCodec) take a frame only when they have room and
+// emit packets when they're ready: EAGAIN on send means "collect output, then
+// offer it again", and after the flush, EAGAIN on receive means "not yet".
+// Software encoders never hit either path.
+void Engine::sendFrame(AVCodecContext* enc, AVStream* st, AVFrame* frame, const char* what) {
+  while (true) {
+    int ret = avcodec_send_frame(enc, frame);
+    if (ret == AVERROR_EOF) return;
+    if (ret != AVERROR(EAGAIN)) {
+      check(job_, ret, Code::Internal, what);
+      break;
+    }
+    job_.throwIfCancelled();
+    drainEncoder(enc, st);
+    av_usleep(1000);
+  }
+  if (frame) {
+    drainEncoder(enc, st);
+    return;
+  }
+  // Flushing: take every last packet, up to the encoder's EOF.
+  thread_local PacketPtr pkt = makePacket();
+  for (int idle = 0;;) {
+    int ret = avcodec_receive_packet(enc, pkt.get());
+    if (ret == AVERROR_EOF) return;
+    if (ret == AVERROR(EAGAIN)) {
+      job_.throwIfCancelled();
+      if (++idle > 5000) throw Error(Code::Internal, std::string(what) + ": the encoder never finished");
+      av_usleep(1000);
+      continue;
+    }
+    check(job_, ret, Code::Internal, what);
+    idle = 0;
+    write(pkt.get(), st, enc->time_base);
+    av_packet_unref(pkt.get());
+  }
 }
 
 // Filtered samples go through a FIFO so the encoder always gets whole frames,

@@ -1,0 +1,18 @@
+{
+  "name": "@ffmpeg-bindings/example-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@ffmpeg-bindings/ffmpeg": "workspace:*",
+    "@ffmpeg-bindings/wasm": "workspace:*"
+  },
+  "devDependencies": {
+    "playwright": "1.65.2",
+    "vite": "^8.0.0"
+  }
+}

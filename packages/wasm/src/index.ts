@@ -124,7 +124,8 @@ class Host {
     if (w) return new Worker(w, { type: "module" });
     if (isNode) {
       // Tests and server-side use: Node's worker_threads, made to look like a Worker.
-      const nodeUrl = new URL("./worker.js", import.meta.url);
+      // Spelled so bundlers don't pick it up: browsers never take this path.
+      const nodeUrl = new URL(["./worker", "js"].join("."), import.meta.url);
       return nodeWorker(nodeUrl) as unknown as Worker;
     }
     return new Worker(new URL("./worker.js", import.meta.url), { type: "module", name: "ffmpeg-bindings" });
@@ -400,8 +401,8 @@ const engine: Engine = {
       info,
       next() {
         const p = chain.then(async () => {
-          if (closed) return null;
           if (job.signal?.aborted) throw new AbortError();
+          if (closed) return null;
           const r = await host.request({ t: "next", id }, {});
           if (r.json === "null") return null;
           const meta = JSON.parse(r.json) as Omit<NativeFrame, "data">;

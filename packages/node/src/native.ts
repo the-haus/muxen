@@ -32,8 +32,10 @@ let cached: NativeAddon | undefined;
 
 export function loadAddon(): NativeAddon {
   if (cached) return cached;
-  const require = createRequire(import.meta.url);
-  const here = typeof __dirname !== "undefined" ? __dirname : dirname(fileURLToPath(import.meta.url));
+  // Both builds: CommonJS has __filename, ESM has import.meta.url.
+  const self = typeof __filename !== "undefined" ? __filename : fileURLToPath(import.meta.url);
+  const require = createRequire(self);
+  const here = dirname(self);
   const id = platformId();
   const errors: string[] = [];
   const override = process.env.FFMPEG_BINDINGS_ADDON;

@@ -19,3 +19,4 @@ packages/wasm/wasm/*.mjs
 packages/node/build/
 packages/*/.vitest/
 .idea/
+examples/web/dist/

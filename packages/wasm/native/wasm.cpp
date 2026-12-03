@@ -297,34 +297,49 @@ void execute(std::shared_ptr<Task> t) {
 class Executor {
  public:
 #ifdef __EMSCRIPTEN_PTHREADS__
-  Executor() : thread_([this] { loop(); }) { thread_.detach(); }
+  // The thread owns its state too: the last task it runs may drop the last
+  // reference to this Executor (closing a reader), and the loop must outlive that.
+  Executor() : state_(std::make_shared<State>()) {
+    std::thread([s = state_] { loop(s); }).detach();
+  }
+  ~Executor() { stop(); }
   void post(std::function<void()> fn) {
     {
-      std::lock_guard<std::mutex> l(m_);
-      q_.push_back(std::move(fn));
+      std::lock_guard<std::mutex> l(state_->m);
+      state_->q.push_back(std::move(fn));
     }
-    cv_.notify_one();
+    state_->cv.notify_one();
   }
-  void stop() { post(nullptr); }
+  void stop() {
+    {
+      std::lock_guard<std::mutex> l(state_->m);
+      if (state_->stopping) return;
+      state_->stopping = true;
+    }
+    state_->cv.notify_one();
+  }
 
  private:
-  void loop() {
+  struct State {
+    std::mutex m;
+    std::condition_variable cv;
+    std::deque<std::function<void()>> q;
+    bool stopping = false;
+  };
+  static void loop(std::shared_ptr<State> s) {
     while (true) {
       std::function<void()> fn;
       {
-        std::unique_lock<std::mutex> l(m_);
-        cv_.wait(l, [this] { return !q_.empty(); });
-        fn = std::move(q_.front());
-        q_.pop_front();
+        std::unique_lock<std::mutex> l(s->m);
+        s->cv.wait(l, [&] { return !s->q.empty() || s->stopping; });
+        if (s->q.empty()) return;  // stopping, and everything posted has run
+        fn = std::move(s->q.front());
+        s->q.pop_front();
       }
-      if (!fn) return;
       fn();
     }
   }
-  std::mutex m_;
-  std::condition_variable cv_;
-  std::deque<std::function<void()>> q_;
-  std::thread thread_;
+  std::shared_ptr<State> state_;
 #else
   void post(std::function<void()> fn) { fn(); }
   void stop() {}

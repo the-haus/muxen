@@ -50,9 +50,11 @@ set(FFB_LINK
   "-sEXPORTED_RUNTIME_METHODS=[UTF8ToString,stringToNewUTF8,HEAPU8,wasmMemory]"
 )
 if(FFB_VARIANT STREQUAL "mt")
-  # Threads start on demand (the host thread stays free to create them);
-  # each gets room for FFmpeg's deep codec stacks.
-  list(APPEND FFB_LINK -sPTHREAD_POOL_SIZE=0 -sDEFAULT_PTHREAD_STACK_SIZE=2MB -sPTHREAD_POOL_SIZE_STRICT=0)
+  # A few workers are started with the module (during preload()), enough
+  # for a job and its codec threads; more start on demand: the host thread
+  # stays free to create them, so nothing waits on a fixed pool.
+  list(APPEND FFB_LINK "-sPTHREAD_POOL_SIZE=Math.min(globalThis.navigator?.hardwareConcurrency||4,8)+2"
+    -sDEFAULT_PTHREAD_STACK_SIZE=2MB -sPTHREAD_POOL_SIZE_STRICT=0)
 endif()
 if(FFB_DEBUG)
   # Assertions and stack checks, for chasing a crash or a hang.

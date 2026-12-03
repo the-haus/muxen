@@ -16,6 +16,8 @@ export interface Harness {
   fixture(name: string): InputSource;
   /** The same fixture as bytes. */
   bytes(name: string): Promise<Uint8Array>;
+  /** The fixture served over http(s) by a server that answers range requests, if the harness has one. */
+  url?(name: string): string;
   /** Engines skip what they can't do (e.g. hardware encoders), by name. */
   skip?: Set<string>;
 }
@@ -306,6 +308,62 @@ export function conformance(api: Api, h: Harness) {
       }
       expect(total).toBe(24000);
     });
+  });
+
+  describe("concurrency and lifetimes", () => {
+    run("runs many jobs at once", async () => {
+      const jobs = [
+        ...Array.from({ length: 6 }, (_, i) => api.thumbnail(fixture("h264-aac.mp4"), { at: i * 0.7, width: 64 }).then((t) => t.width)),
+        ...Array.from({ length: 4 }, () => api.probe(fixture("vp9-opus.webm")).then((r) => r.video?.width)),
+        api.transcode(fixture("h264-aac.mp4"), { duration: 1, video: { maxSize: 160, preset: "fastest" } }).then((r) => r.video?.width),
+        api.waveform(fixture("burst.wav"), { buckets: 10 }).then((w) => w.peaks.length),
+      ];
+      const out = await Promise.all(jobs);
+      expect(out.slice(0, 6)).toEqual([64, 64, 64, 64, 64, 64]);
+      expect(out.slice(6, 10)).toEqual([640, 640, 640, 640]);
+      expect(out[10]).toBe(160);
+      expect(out[11]).toBe(10);
+    }, 120_000);
+    run("abandons readers early, again and again", async () => {
+      for (let round = 0; round < 8; round++) {
+        let n = 0;
+        for await (const f of api.frames(fixture("h264-aac.mp4"), { width: 32, pixelFormat: "gray" })) {
+          expect(f.data.length).toBe(32 * 18);
+          if (++n === 2) break;
+        }
+        let m = 0;
+        for await (const c of api.samples(fixture("stereo.wav"), { chunkSize: 1000 })) {
+          expect(c.samples).toBe(1000);
+          if (++m === 2) break;
+        }
+        expect([n, m]).toEqual([2, 2]);
+      }
+    });
+    run("aborts a reader", async () => {
+      const ac = new AbortController();
+      let n = 0;
+      let err: any;
+      try {
+        for await (const _ of api.frames(fixture("h264-aac.mp4"), { width: 32, signal: ac.signal })) {
+          if (++n === 3) ac.abort();
+        }
+      } catch (e) {
+        err = e;
+      }
+      expect(n).toBeLessThanOrEqual(4);
+      expect(err?.code).toBe("ABORTED");
+      // The engine is still healthy afterwards.
+      expect((await api.probe(fixture("sine.mp3"))).audio?.codec).toBe("mp3");
+    });
+    if (h.url) {
+      run("reads an http URL by range", async () => {
+        const r = await api.probe(h.url!("moov-at-end.mp4"));
+        expect(r.video?.codec).toBe("h264");
+        const t = await api.thumbnail(h.url!("h264-aac.mp4"), { at: 4, width: 64 });
+        expect(t.time!).toBeGreaterThan(3.9);
+        await rejectsWith(expect, api.probe(h.url!("no-such-file.mp4")), "IO");
+      });
+    }
   });
 
   describe("capabilities", () => {

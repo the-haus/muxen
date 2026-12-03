@@ -473,43 +473,50 @@ Napi::Value Run(const Napi::CallbackInfo& info) {
 
 class Serial {
  public:
-  Serial() : thread_([this] { loop(); }) {}
+  // The thread shares ownership of the queue: the last reference to a Serial
+  // may be dropped by a task running on its own thread, and the loop has to
+  // outlive that. Destroyed elsewhere, it waits for the thread.
+  Serial() : state_(std::make_shared<State>()) {
+    thread_ = std::thread([s = state_] { loop(s); });
+  }
   ~Serial() {
     {
-      std::lock_guard<std::mutex> l(m_);
-      stop_ = true;
+      std::lock_guard<std::mutex> l(state_->m);
+      state_->stop = true;
     }
-    cv_.notify_all();
-    // The last reference may be dropped by a task on this very thread.
+    state_->cv.notify_all();
     if (thread_.get_id() == std::this_thread::get_id()) thread_.detach();
     else if (thread_.joinable()) thread_.join();
   }
   void post(std::function<void()> fn) {
     {
-      std::lock_guard<std::mutex> l(m_);
-      q_.push_back(std::move(fn));
+      std::lock_guard<std::mutex> l(state_->m);
+      state_->q.push_back(std::move(fn));
     }
-    cv_.notify_one();
+    state_->cv.notify_one();
   }
 
  private:
-  void loop() {
+  struct State {
+    std::mutex m;
+    std::condition_variable cv;
+    std::deque<std::function<void()>> q;
+    bool stop = false;
+  };
+  static void loop(std::shared_ptr<State> s) {
     while (true) {
       std::function<void()> fn;
       {
-        std::unique_lock<std::mutex> l(m_);
-        cv_.wait(l, [this] { return stop_ || !q_.empty(); });
-        if (q_.empty()) return;
-        fn = std::move(q_.front());
-        q_.pop_front();
+        std::unique_lock<std::mutex> l(s->m);
+        s->cv.wait(l, [&] { return s->stop || !s->q.empty(); });
+        if (s->q.empty()) return;
+        fn = std::move(s->q.front());
+        s->q.pop_front();
       }
       fn();
     }
   }
-  std::mutex m_;
-  std::condition_variable cv_;
-  std::deque<std::function<void()>> q_;
-  bool stop_ = false;
+  std::shared_ptr<State> state_;
   std::thread thread_;
 };
 

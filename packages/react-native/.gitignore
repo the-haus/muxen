@@ -1,0 +1,4 @@
+# Built by `npm run prebuilt` (hundreds of MB); shipped in the npm package via "files", never committed.
+prebuilt/
+android/build/
+android/.cxx/

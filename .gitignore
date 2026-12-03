@@ -20,3 +20,7 @@ packages/node/build/
 packages/*/.vitest/
 .idea/
 examples/web/dist/
+bench/web/dist/
+packages/node/npm/*/ffb_node.node
+examples/react-native/ios/
+examples/react-native/android/

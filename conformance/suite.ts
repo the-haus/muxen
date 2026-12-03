@@ -11,7 +11,7 @@ import type { Api, InputSource } from "../packages/shared/src/index.js";
 export interface Harness {
   describe(name: string, fn: () => void): void;
   it(name: string, fn: () => Promise<void> | void, timeout?: number): void;
-  expect: (v: unknown) => any;
+  expect: (v: unknown, message?: string) => any;
   /** A fixture from fixtures/media, as the most natural input for this engine (a path in Node, a Blob in the browser). */
   fixture(name: string): InputSource;
   /** The same fixture as bytes. */

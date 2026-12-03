@@ -10,12 +10,13 @@ console.log(`FFmpeg ${ff.ffmpegVersion()} · Node ${process.version} · ${proces
 console.log("| job | bindings | ffmpeg CLI | |\n| --- | ---: | ---: | ---: |");
 for (const job of JOBS.filter((j) => !j.platform || j.platform === process.platform)) {
   await job.api(ff); // warm
+  const n = job.long ? Math.min(runs, 3) : runs;
   const a = [];
-  for (let i = 0; i < runs; i++) { const t = performance.now(); await job.api(ff); a.push(performance.now() - t); }
+  for (let i = 0; i < n; i++) { const t = performance.now(); await job.api(ff); a.push(performance.now() - t); }
   let c;
   if (hasCli) {
     const ts = [];
-    for (let i = 0; i < runs; i++) { const t = performance.now(); const r = spawnSync(job.cli[0], job.cli.slice(1)); if (r.status) throw new Error(r.stderr.toString()); ts.push(performance.now() - t); }
+    for (let i = 0; i < n; i++) { const t = performance.now(); const r = spawnSync(job.cli[0], job.cli.slice(1)); if (r.status) throw new Error(r.stderr.toString()); ts.push(performance.now() - t); }
     c = median(ts);
   }
   const m = median(a);

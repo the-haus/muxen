@@ -1,0 +1,68 @@
+{
+  "name": "@ffmpeg-bindings/react-native",
+  "version": "0.1.0",
+  "description": "FFmpeg for React Native (iOS and Android): probe, transcode, thumbnails, waveforms and frames on native threads, with VideoToolbox and MediaCodec. A Nitro module; works with Expo.",
+  "license": "LGPL-2.1-or-later",
+  "main": "./src/index.ts",
+  "module": "./src/index.ts",
+  "react-native": "./src/index.ts",
+  "types": "./src/index.ts",
+  "source": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "react-native": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "cpp",
+    "react-native.config.js",
+    "android/build.gradle",
+    "android/CMakeLists.txt",
+    "android/src",
+    "android/gradle.properties",
+    "nitrogen",
+    "nitro.json",
+    "*.podspec",
+    "scripts",
+    "prebuilt",
+    "README.md"
+  ],
+  "scripts": {
+    "codegen": "nitrogen --logLevel=\"warning\"",
+    "prebuilt": "./scripts/xcframework.sh && ./scripts/android-libs.sh",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@ffmpeg-bindings/shared": "workspace:*"
+  },
+  "peerDependencies": {
+    "react-native": ">=0.78",
+    "react-native-nitro-modules": ">=0.37.2"
+  },
+  "devDependencies": {
+    "nitrogen": "0.37.2",
+    "react-native-nitro-modules": "0.37.2"
+  },
+  "keywords": [
+    "ffmpeg",
+    "react-native",
+    "expo",
+    "nitro",
+    "video",
+    "audio",
+    "transcode",
+    "thumbnail",
+    "waveform",
+    "videotoolbox",
+    "mediacodec"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/the-haus/ffmpeg-bindings.git",
+    "directory": "packages/react-native"
+  }
+}

@@ -36,6 +36,12 @@ void check(Job& job, int ret, Code code, const std::string& what) {
   if (job.cancelled() || ret == AVERROR_EXIT) throw Error(Code::Aborted, "aborted", ret);
   Code c = code;
   if (ret == AVERROR(EIO) || ret == AVERROR(ENOENT) || ret == AVERROR(EACCES) || ret == AVERROR(ENOSPC)) c = Code::Io;
+  // HTTP statuses and network failures are I/O too (FFmpeg opening a URL itself).
+  if (ret == AVERROR_HTTP_BAD_REQUEST || ret == AVERROR_HTTP_UNAUTHORIZED || ret == AVERROR_HTTP_FORBIDDEN ||
+      ret == AVERROR_HTTP_NOT_FOUND || ret == AVERROR_HTTP_TOO_MANY_REQUESTS || ret == AVERROR_HTTP_OTHER_4XX ||
+      ret == AVERROR_HTTP_SERVER_ERROR || ret == AVERROR(ECONNREFUSED) || ret == AVERROR(ECONNRESET) ||
+      ret == AVERROR(ETIMEDOUT) || ret == AVERROR(EHOSTUNREACH) || ret == AVERROR(ENETUNREACH))
+    c = Code::Io;
   if (ret == AVERROR_INVALIDDATA && code != Code::InvalidArgument) c = Code::InvalidInput;
   if (ret == AVERROR_DECODER_NOT_FOUND || ret == AVERROR_ENCODER_NOT_FOUND || ret == AVERROR_DEMUXER_NOT_FOUND ||
       ret == AVERROR_MUXER_NOT_FOUND || ret == AVERROR_FILTER_NOT_FOUND || ret == AVERROR_PROTOCOL_NOT_FOUND)
@@ -417,7 +423,9 @@ static bool isMov(const AVOutputFormat* f) {
 void OutputFile::writeHeader(AVDictionary** opts) {
   if (isMov(fmt->oformat) && !av_dict_get(*opts, "movflags", nullptr, 0)) {
     if (!seekable_)
-      av_dict_set(opts, "movflags", "frag_keyframe+empty_moov+default_base_moof", 0);
+      // delay_moov: the moov goes out with the first fragment, so encoders that only
+      // give their parameter sets with the first packet (MediaCodec) still get an avcC.
+      av_dict_set(opts, "movflags", "frag_keyframe+empty_moov+delay_moov+default_base_moof", 0);
     else if (fileUrl_)
       av_dict_set(opts, "movflags", "+faststart", 0);
     // In memory: written moov-last, then moved to the front in writeTrailer.

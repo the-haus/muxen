@@ -15,22 +15,55 @@
     },
     "./package.json": "./package.json"
   },
-  "files": ["dist", "src", "README.md"],
-  "engines": { "node": ">=20" },
+  "files": [
+    "dist",
+    "src",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "build:native": "cmake-js build --CDCMAKE_BUILD_TYPE=Release --CDCMAKE_MAKE_PROGRAM=$npm_config_local_prefix/.tools/py/bin/ninja -G Ninja",
     "build": "tsup src/index.ts --format esm,cjs --sourcemap --clean --external ./build/Release/ffb_node.node && tsc -p tsconfig.json --emitDeclarationOnly",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "stage": "node scripts/stage.mjs"
   },
   "dependencies": {
     "@ffmpeg-bindings/shared": "workspace:*"
   },
-  "optionalDependencies": {},
+  "optionalDependencies": {
+    "@ffmpeg-bindings/node-darwin-arm64": "0.1.0",
+    "@ffmpeg-bindings/node-darwin-x64": "0.1.0",
+    "@ffmpeg-bindings/node-linux-arm64": "0.1.0",
+    "@ffmpeg-bindings/node-linux-arm64-musl": "0.1.0",
+    "@ffmpeg-bindings/node-linux-x64": "0.1.0",
+    "@ffmpeg-bindings/node-linux-x64-musl": "0.1.0",
+    "@ffmpeg-bindings/node-win32-arm64": "0.1.0",
+    "@ffmpeg-bindings/node-win32-x64": "0.1.0"
+  },
   "devDependencies": {
     "cmake-js": "^8.0.0",
     "node-addon-api": "^8.9.2"
   },
-  "keywords": ["ffmpeg", "video", "audio", "transcode", "thumbnail", "waveform", "probe", "ffprobe", "media", "n-api", "videotoolbox", "hardware-encoding"],
-  "repository": { "type": "git", "url": "git+https://github.com/the-haus/ffmpeg-bindings.git", "directory": "packages/node" }
+  "keywords": [
+    "ffmpeg",
+    "video",
+    "audio",
+    "transcode",
+    "thumbnail",
+    "waveform",
+    "probe",
+    "ffprobe",
+    "media",
+    "n-api",
+    "videotoolbox",
+    "hardware-encoding"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/the-haus/ffmpeg-bindings.git",
+    "directory": "packages/node"
+  }
 }

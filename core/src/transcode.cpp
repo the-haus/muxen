@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <condition_variable>
+#include <cstring>
 #include <deque>
 #include <exception>
 #include <functional>
@@ -698,7 +699,11 @@ void Engine::openVideoEncoder(InputFile& in, AVStream* ist) {
       c->color_primaries = AVCOL_PRI_UNSPECIFIED;
       c->colorspace = AVCOL_SPC_UNSPECIFIED;
     }
-    if (out_->fmt->oformat->flags & AVFMT_GLOBALHEADER) c->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+    // MediaCodec makes a global header by encoding a dummy frame, sending EOS
+    // and flushing; Codec2's software encoders never take input again after
+    // that. MP4 and Matroska read the parameter sets from the first packet.
+    bool mediacodec = std::strstr(codec->name, "_mediacodec") != nullptr;
+    if ((out_->fmt->oformat->flags & AVFMT_GLOBALHEADER) && !mediacodec) c->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
 
     AVDictionary* dict = nullptr;
     applyPreset(c.get(), v, &dict, candidates[i].hardware);

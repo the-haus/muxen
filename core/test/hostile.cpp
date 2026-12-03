@@ -179,6 +179,18 @@ int main(int argc, char** argv) {
     auto d = slurp("bad-utf8-tag.mp3");
     expect("bad-utf8-tag probe", Expect::Ok, [&] { ffb::Job j; ffb::probe(j, mem(d), ""); });
   }
+  {
+    // av1.mp4 with three bytes changed: the AV1 sequence header then says
+    // matrix_coefficients 255, which no AVColorSpace names; loading it
+    // through the enum was undefined behaviour (UBSan: invalid enum load).
+    auto d = slurp("av1.mp4");
+    d[28] = 0145;
+    d[38] = 0203;
+    d[50] = 034;
+    expect("av1 bad colour enum thumbnail", Expect::Any, [&] { ffb::Job j; ffb::thumbnail(j, mem(d), R"({"maxSize":48})"); });
+    expect("av1 bad colour enum probe", Expect::Any, [&] { ffb::Job j; ffb::probe(j, mem(d), ""); });
+    expect("av1 bad colour enum transcode", Expect::Any, [&] { ffb::Job j; ffb::transcode(j, {mem(d)}, ffb::Output{}, R"({"video":"h264","end":0.5})"); });
+  }
   // Hostile options: UB (float-cast-overflow), std::invalid_argument, json::type_error, huge allocations.
   for (const char* o : {R"({"at":"xms"})", R"({"at":"1e999ms"})", R"({"at":1e300})", R"({"width":"abc"})", R"({"width":1e20})",
                         R"({"quality":1e10})", R"({"width":30000,"height":30000})", R"({"maxSize":-1})"}) {

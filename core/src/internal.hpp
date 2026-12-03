@@ -165,6 +165,35 @@ inline int displayWidth(int w, AVRational sar) {
   return static_cast<int>(std::clamp(std::round(w * av_q2d(sar)), 1.0, 1048576.0));
 }
 
+/// A colour enum as FFmpeg stored it: decoders copy bitstream values (an AV1
+/// matrix_coefficients of 255) that no enumerator names, and loading such a
+/// value through the enum type is undefined behaviour. Read the bits as an
+/// int; anything FFmpeg can't name becomes UNSPECIFIED.
+template <typename E>
+int enumBits(const E& e) {
+  static_assert(sizeof(E) == sizeof(int), "an int-sized enum");
+  int v;
+  std::memcpy(&v, &e, sizeof v);
+  return v;
+}
+inline AVColorSpace safeColorSpace(const AVColorSpace& e) {
+  int v = enumBits(e);
+  return v >= 0 && v < AVCOL_SPC_NB && av_color_space_name(static_cast<AVColorSpace>(v)) ? static_cast<AVColorSpace>(v) : AVCOL_SPC_UNSPECIFIED;
+}
+inline AVColorRange safeColorRange(const AVColorRange& e) {
+  int v = enumBits(e);
+  return v >= 0 && v < AVCOL_RANGE_NB ? static_cast<AVColorRange>(v) : AVCOL_RANGE_UNSPECIFIED;
+}
+inline AVColorPrimaries safeColorPrimaries(const AVColorPrimaries& e) {
+  int v = enumBits(e);
+  return v >= 0 && v < AVCOL_PRI_NB && av_color_primaries_name(static_cast<AVColorPrimaries>(v)) ? static_cast<AVColorPrimaries>(v) : AVCOL_PRI_UNSPECIFIED;
+}
+inline AVColorTransferCharacteristic safeColorTrc(const AVColorTransferCharacteristic& e) {
+  int v = enumBits(e);
+  return v >= 0 && v < AVCOL_TRC_NB && av_color_transfer_name(static_cast<AVColorTransferCharacteristic>(v))
+             ? static_cast<AVColorTransferCharacteristic>(v) : AVCOL_TRC_UNSPECIFIED;
+}
+
 /// Seconds → AV_TIME_BASE units, saturating instead of overflowing.
 inline int64_t secondsToAv(double s) {
   double us = s * AV_TIME_BASE;

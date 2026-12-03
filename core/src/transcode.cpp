@@ -662,7 +662,7 @@ void Engine::openVideoEncoder(InputFile& in, AVStream* ist) {
   video_.frameRate = av_d2q(fps, 1001000);
 
   const AVPixFmtDescriptor* sd = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(ist->codecpar->format));
-  bool tenBit = sd && sd->comp[0].depth > 8 && (ist->codecpar->color_trc == AVCOL_TRC_SMPTE2084 || ist->codecpar->color_trc == AVCOL_TRC_ARIB_STD_B67);
+  bool tenBit = sd && sd->comp[0].depth > 8 && (safeColorTrc(ist->codecpar->color_trc) == AVCOL_TRC_SMPTE2084 || safeColorTrc(ist->codecpar->color_trc) == AVCOL_TRC_ARIB_STD_B67);
 
   std::string lastError;
   for (size_t i = 0; i < candidates.size(); i++) {
@@ -691,10 +691,10 @@ void Engine::openVideoEncoder(InputFile& in, AVStream* ist) {
     c->gop_size = std::max(1, static_cast<int>(std::lround(fps * v.keyframeInterval)));
     c->thread_count = job_.threads;
     // Keep the source's colour description.
-    c->color_range = ist->codecpar->color_range;
-    c->color_primaries = ist->codecpar->color_primaries;
-    c->color_trc = ist->codecpar->color_trc;
-    c->colorspace = ist->codecpar->color_space;
+    c->color_range = safeColorRange(ist->codecpar->color_range);
+    c->color_primaries = safeColorPrimaries(ist->codecpar->color_primaries);
+    c->color_trc = safeColorTrc(ist->codecpar->color_trc);
+    c->colorspace = safeColorSpace(ist->codecpar->color_space);
     if (c->color_range == AVCOL_RANGE_UNSPECIFIED) {
       const AVPixFmtDescriptor* cd = av_pix_fmt_desc_get(pf);
       bool rgb = cd && (cd->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL));

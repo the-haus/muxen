@@ -779,8 +779,10 @@ std::string videoSourceArgs(const AVCodecContext* dec, AVRational tb) {
   std::string args = "video_size=" + std::to_string(dec->width) + "x" + std::to_string(dec->height) +
                      ":pix_fmt=" + std::to_string(dec->pix_fmt) + ":time_base=" + std::to_string(tb.num) + "/" +
                      std::to_string(tb.den) + ":pixel_aspect=" + std::to_string(sar.num) + "/" + std::to_string(sar.den);
-  if (dec->colorspace != AVCOL_SPC_UNSPECIFIED) args += ":colorspace=" + std::to_string(dec->colorspace);
-  if (dec->color_range != AVCOL_RANGE_UNSPECIFIED) args += ":range=" + std::to_string(dec->color_range);
+  AVColorSpace cs = safeColorSpace(dec->colorspace);
+  AVColorRange range = safeColorRange(dec->color_range);
+  if (cs != AVCOL_SPC_UNSPECIFIED) args += ":colorspace=" + std::to_string(cs);
+  if (range != AVCOL_RANGE_UNSPECIFIED) args += ":range=" + std::to_string(range);
   return args;
 }
 

@@ -1,5 +1,5 @@
 import { concat, extractAudio, remux, transcode, trim } from "@muxen/media";
-declare const a: string, b: string, c: string;
+declare const a: string, b: string, c: string, logo: string, music: string, neon: Uint8Array;
 // ---cut---
 // #region transcode
 const result = await transcode(input, {
@@ -40,4 +40,19 @@ const joined = await concat([a, b, c], {
   segments: [{ start: 2 }, {}, { end: 8 }],
 });
 // #endregion concat
-void clip; void quick; void joined;
+
+// #region graph
+// A logo in the corner for seconds 1 to 3, music mixed under the sound, a colour look.
+const edited = await transcode({
+  inputs: [input, { input: logo, loop: true, duration: 30 }, { input: music, start: 12 }],
+  graph:
+    "[0:v][1:v]overlay=W-w-20:20:enable='between(t,1,3)',lut3d=file={looks/neon.cube}[v];" +
+    "[0:a][2:a]amix=inputs=2:duration=first[a]",
+  map: { video: "[v]", audio: "[a]" },
+  files: { "looks/neon.cube": neon },
+  format: "mp4",
+  video: { codec: "h264", quality: 70 },
+  duration: 30,
+});
+// #endregion graph
+void clip; void edited; void quick; void joined;

@@ -142,7 +142,7 @@ Result waveform(Job& job, const Input& input, const std::string& options) {
   r["duration"] = static_cast<double>(total) / rate;
   r["sampleRate"] = rate;
   r["channels"] = channels;
-  return {r.dump(), std::move(bytes)};
+  return {dumpJson(r), std::move(bytes)};
 }
 
 }  // namespace ffb

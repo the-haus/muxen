@@ -93,6 +93,10 @@ void ensureInit();
 
 json parseOptions(const std::string& text);
 
+/// A result as JSON text. Strings from the file (tags, titles) may be any
+/// bytes: invalid UTF-8 becomes U+FFFD instead of throwing.
+inline std::string dumpJson(const json& j) { return j.dump(-1, ' ', false, json::error_handler_t::replace); }
+
 /// A time in seconds: a number, or a string "1:02.5" / "62.5" / "1500ms".
 std::optional<double> optTime(const json& o, const char* key);
 double parseTime(const json& v, const char* key);

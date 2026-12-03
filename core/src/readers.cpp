@@ -156,7 +156,7 @@ class FrameReader final : public StreamReader {
     j["rotation"] = rotation_;
     j["duration"] = in_.duration() > 0 ? json(in_.duration()) : json(nullptr);
     j["stream"] = idx_;
-    return j.dump();
+    return dumpJson(j);
   }
 
  private:
@@ -226,7 +226,7 @@ class SampleReader final : public StreamReader {
     j["format"] = fmtName_;
     j["duration"] = in_.duration() > 0 ? json(in_.duration()) : json(nullptr);
     j["stream"] = idx_;
-    return j.dump();
+    return dumpJson(j);
   }
 
  private:

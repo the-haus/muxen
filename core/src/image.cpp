@@ -218,7 +218,7 @@ Result thumbnail(Job& job, const Input& input, const std::string& options) {
   r["mimeType"] = ic.mime;
   r["time"] = cover ? json(nullptr) : json(std::max(0.0, gotTime));
   r["size"] = bytes.size();
-  return {r.dump(), std::move(bytes)};
+  return {dumpJson(r), std::move(bytes)};
 }
 
 }  // namespace ffb

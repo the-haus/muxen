@@ -1361,7 +1361,7 @@ Result Engine::run() {
   r["speed"] = elapsed > 0 ? lastTime_ / elapsed : 0;
   Result res;
   if (out_->inMemory()) res.bytes = out_->take();
-  res.json = r.dump();
+  res.json = dumpJson(r);
   return res;
 }
 

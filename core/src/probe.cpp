@@ -160,7 +160,7 @@ Result probe(Job& job, const Input& input, const std::string& options) {
   r["streams"] = std::move(streams);
   r["chapters"] = std::move(chapters);
   (void)o;
-  return {r.dump(), {}};
+  return {dumpJson(r), {}};
 }
 
 }  // namespace ffb

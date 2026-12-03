@@ -14,18 +14,19 @@ docker run --rm ${PLATFORM:+--platform $PLATFORM} -v "$PWD":/src:ro -v "$PWD/pac
   else
     apt-get update -qq && apt-get install -y -qq build-essential cmake ninja-build meson nasm pkg-config python3 git rsync zlib1g-dev >/dev/null
   fi
+  exec bash -euo pipefail -c "$0"' '
   rsync -a --exclude node_modules --exclude .build --exclude .tools --exclude "packages/*/build" --exclude dist --exclude .git /src/ /work/
   cd /work
   ARCH=$(uname -m | sed "s/x86_64/x64/;s/aarch64/arm64/")
-  node build/build.mjs linux-$ARCH 2>&1 | grep -E "^(✓|Error)" || true
+  node build/build.mjs linux-$ARCH
   test -d .build/linux-$ARCH/ffmpeg-standard
   corepack enable >/dev/null 2>&1; export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-  pnpm install --frozen-lockfile --filter @muxen/node... >/dev/null 2>&1 || pnpm install --filter @muxen/node... >/dev/null
+  pnpm install --frozen-lockfile --filter @muxen/node...
   (cd packages/shared && pnpm run build >/dev/null)
   cd packages/node
-  npx cmake-js build --CDCMAKE_BUILD_TYPE=Release --CDFFB_TARGET=linux-$ARCH -G Ninja 2>&1 | grep -E "error" || true
+  npx cmake-js build --CDCMAKE_BUILD_TYPE=Release --CDFFB_TARGET=linux-$ARCH -G Ninja
   pnpm run build >/dev/null
-  npx vitest run 2>&1 | grep -E "×|Tests |Error" 
+  npx vitest run
   node scripts/stage.mjs
   ID=linux-$ARCH$([ "$LIBC" = musl ] && echo -musl || true)
   cp npm/$ID/muxen.node /out/$ID/

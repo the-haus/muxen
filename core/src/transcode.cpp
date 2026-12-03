@@ -189,10 +189,7 @@ Options parse(const json& o, size_t inputCount) {
     if (auto t = optTime(o, "end")) opt.segments[0].end = t;
     if (auto d = optTime(o, "duration")) opt.segments[0].end = opt.segments[0].start.value_or(0) + *d;
   }
-  for (const auto& seg : opt.segments) {
-    if (seg.start && *seg.start < 0) throw Error(Code::InvalidArgument, "start must be ≥ 0");
-    if (seg.start && seg.end && *seg.end <= *seg.start) throw Error(Code::InvalidArgument, "end must be after start");
-  }
+  for (const auto& seg : opt.segments) checkRange(seg.start, seg.end);
 
   auto m = o.find("metadata");
   if (m != o.end() && !m->is_null()) {
@@ -1336,6 +1333,9 @@ Result Engine::run() {
   for (size_t i = 0; i < files.size(); i++) {
     double d = files[i]->duration();
     const Segment& s = opt_.segments[i];
+    if (s.start && d > 0 && *s.start >= d)
+      throw Error(Code::InvalidArgument, "start (" + fmtDouble(*s.start) + " s) is past the end" +
+                                             (files.size() > 1 ? " of input " + std::to_string(i + 1) : std::string()) + " (" + fmtDouble(d) + " s)");
     double len = s.end ? *s.end - s.start.value_or(0) : d - s.start.value_or(0);
     if (s.end && d > 0) len = std::min(*s.end, d) - s.start.value_or(0);
     totalDuration_ += std::max(0.0, len);

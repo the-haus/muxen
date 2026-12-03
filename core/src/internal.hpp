@@ -96,6 +96,8 @@ json parseOptions(const std::string& text);
 /// A time in seconds: a number, or a string "1:02.5" / "62.5" / "1500ms".
 std::optional<double> optTime(const json& o, const char* key);
 double parseTime(const json& v, const char* key);
+/// start ≥ 0 and end > start: anything else keeps nothing.
+void checkRange(const std::optional<double>& start, const std::optional<double>& end);
 
 template <typename T>
 T opt(const json& o, const char* key, T fallback) {

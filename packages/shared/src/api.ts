@@ -58,12 +58,20 @@ function jobFrom(options: JobOptions | undefined): NativeJob {
 
 /** Seconds from a Time, for the TS-side helpers (the core parses its own). */
 export function seconds(t: Time): number {
-  if (typeof t === "number") return t;
-  const s = t.trim();
-  if (s.endsWith("ms")) return Number(s.slice(0, -2)) / 1000;
-  const parts = s.split(":").map(Number);
-  if (parts.some((p) => Number.isNaN(p))) throw new InvalidArgumentError(`'${t}' is not a time`);
-  return parts.reduce((acc, p) => acc * 60 + p, 0);
+  if (typeof t === "number") {
+    if (!Number.isFinite(t)) throw new InvalidArgumentError(`${t} is not a time`);
+    return t;
+  }
+  const s = typeof t === "string" ? t.trim() : "";
+  const bad = () => new InvalidArgumentError(`'${String(t)}' is not a time (seconds, "1:02.5" or "1500ms")`);
+  if (s.endsWith("ms")) {
+    const ms = s.slice(0, -2).trim();
+    if (ms === "" || !Number.isFinite(Number(ms))) throw bad();
+    return Number(ms) / 1000;
+  }
+  const parts = s.split(":");
+  if (parts.length > 3 || parts.some((p) => p.trim() === "" || !Number.isFinite(Number(p)))) throw bad();
+  return parts.map(Number).reduce((acc, p) => acc * 60 + p, 0);
 }
 
 export interface Api {

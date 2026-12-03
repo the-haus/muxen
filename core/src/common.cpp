@@ -130,13 +130,26 @@ double parseTime(const json& v, const char* key) {
   }
   if (v.is_string()) {
     std::string s = v.get<std::string>();
-    if (s.size() > 2 && s.substr(s.size() - 2) == "ms") return std::stod(s.substr(0, s.size() - 2)) / 1000.0;
+    if (s.size() > 2 && s.substr(s.size() - 2) == "ms") {
+      std::string n = s.substr(0, s.size() - 2);
+      char* end = nullptr;
+      double ms = std::strtod(n.c_str(), &end);
+      if (n.empty() || end != n.c_str() + n.size() || !std::isfinite(ms))
+        throw Error(Code::InvalidArgument, std::string(key) + ": '" + s + "' is not a time (seconds, \"1:02.5\" or \"1500ms\")");
+      return ms / 1000.0;
+    }
     int64_t us = 0;
     if (av_parse_time(&us, s.c_str(), 1) < 0)
       throw Error(Code::InvalidArgument, std::string(key) + ": '" + s + "' is not a time (seconds, \"1:02.5\" or \"1500ms\")");
     return static_cast<double>(us) / 1e6;
   }
   throw Error(Code::InvalidArgument, std::string(key) + " must be seconds or a time string");
+}
+
+void checkRange(const std::optional<double>& start, const std::optional<double>& end) {
+  if (start && *start < 0) throw Error(Code::InvalidArgument, "start must be ≥ 0");
+  if (end && *end <= start.value_or(0))
+    throw Error(Code::InvalidArgument, start ? "end must be after start (duration > 0)" : "end must be > 0 (duration > 0)");
 }
 
 std::optional<double> optTime(const json& o, const char* key) {

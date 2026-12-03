@@ -17,6 +17,7 @@ Result waveform(Job& job, const Input& input, const std::string& options) {
   std::string channelOpt = o.contains("channel") && o["channel"].is_number() ? std::to_string(o["channel"].get<int>()) : opt<std::string>(o, "channel", "mix");
   auto startOpt = optTime(o, "start");
   auto endOpt = optTime(o, "end");
+  checkRange(startOpt, endOpt);
 
   JobScope scope(job);
   InputFile in(job, input, true);

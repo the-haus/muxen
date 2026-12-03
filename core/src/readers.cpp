@@ -21,6 +21,7 @@ class StreamReader : public Reader {
     start_ = optTime(o, "start");
     end_ = optTime(o, "end");
     if (auto d = optTime(o, "duration")) end_ = start_.value_or(0) + *d;
+    checkRange(start_, end_);
     if (start_ && *start_ > 0) {
       seekBefore(job_, in_.fmt, idx_, base_ + *start_);
     }

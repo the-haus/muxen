@@ -1,26 +1,17 @@
 # Changelog
 
-All notable changes to Muxen. Muxen was called `ffmpeg-bindings` before the
-release that renamed it.
+All notable changes to Muxen.
 
 ## Unreleased
 
-### Renamed to Muxen
+First release of Muxen: one FFmpeg API for web, React Native and Node.
 
-`ffmpeg-bindings` is now **Muxen**: one FFmpeg API for web, React Native and
-Node. See [MIGRATION.md](MIGRATION.md) for the steps.
+- `muxen`: picks the engine for the platform it's bundled for.
+- `@muxen/node`: Node.js, through a prebuilt Node-API addon
+  (`@muxen/node-<os>-<arch>[-musl]`).
+- `@muxen/web`: browsers, through WebAssembly in Web Workers, threaded on
+  cross-origin isolated pages.
+- `@muxen/react-native`: iOS and Android, through a Nitro module.
+- `@muxen/core`: the shared TypeScript API, types and errors.
 
-- Packages: `@ffmpeg-bindings/ffmpeg` → `muxen`; `@ffmpeg-bindings/wasm` →
-  `@muxen/web`; `@ffmpeg-bindings/shared` → `@muxen/core`;
-  `@ffmpeg-bindings/{node,react-native}` → `@muxen/{node,react-native}`.
-- React Native: the native module is `Muxen` (pod, `libMuxen.so`,
-  `com.margelo.nitro.muxen`). Rebuild the app after upgrading.
-- `MUXEN_ADDON` replaces `FFMPEG_BINDINGS_ADDON`, which still works with a
-  deprecation warning.
-- Artifacts: `muxen.node`; `muxen-mt` / `muxen-st` WebAssembly modules; the
-  log lines Muxen adds start with `[muxen]`.
-- Docs at [muxen.dev](https://muxen.dev); code at
-  [github.com/muxen-dev/muxen](https://github.com/muxen-dev/muxen).
-- Every package now ships the LGPL-2.1 licence text.
-
-The API itself is unchanged.
+Licensed LGPL-2.1-or-later, like the FFmpeg it contains.

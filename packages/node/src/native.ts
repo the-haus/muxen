@@ -30,22 +30,6 @@ function platformId(): string {
 
 let cached: NativeAddon | undefined;
 
-/**
- * The addon path to use instead of the prebuilt one: MUXEN_ADDON, or the
- * name from before the rename, FFMPEG_BINDINGS_ADDON (warned about once).
- */
-function addonOverride(): string | undefined {
-  if (process.env.MUXEN_ADDON) return process.env.MUXEN_ADDON;
-  const old = process.env.FFMPEG_BINDINGS_ADDON;
-  if (old) {
-    process.emitWarning("FFMPEG_BINDINGS_ADDON is deprecated: set MUXEN_ADDON instead.", {
-      type: "DeprecationWarning",
-      code: "MUXEN_DEP_ADDON_ENV",
-    });
-  }
-  return old || undefined;
-}
-
 export function loadAddon(): NativeAddon {
   if (cached) return cached;
   // Both builds: CommonJS has __filename, ESM has import.meta.url.
@@ -54,7 +38,7 @@ export function loadAddon(): NativeAddon {
   const here = dirname(self);
   const id = platformId();
   const errors: string[] = [];
-  const override = addonOverride();
+  const override = process.env.MUXEN_ADDON;
   const candidates = [
     ...(override ? [override] : []),
     `@muxen/node-${id}`,

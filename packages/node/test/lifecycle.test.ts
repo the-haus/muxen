@@ -214,15 +214,19 @@ describe("the process and the event loop", () => {
     expect(r.status).toBe(0);
   });
 
+  // exit() destroys static objects while job threads may still use them: at
+  // several points of a job (opening, choosing codecs, encoding).
   it("process.exit mid-job exits cleanly", () => {
-    const r = child(`import { readFileSync } from "node:fs"; const ff = await import(FFB);
-      const blob = new Blob([readFileSync(MP4)]);
-      for (let i = 0; i < 4; i++) ff.transcode(blob, { video: { codec: "libvpx", maxSize: 640 }, format: "webm", onProgress() {}, onLog() {}, logLevel: "info" }).catch(() => {});
-      ff.frames(MP4, { width: 32 }).next().catch(() => {});
-      setTimeout(() => process.exit(3), 200);`);
-    expect(r.signal).toBe(null);
-    expect(r.status).toBe(3);
-  });
+    for (const ms of [5, 20, 60, 140, 260]) {
+      const r = child(`import { readFileSync } from "node:fs"; const ff = await import(FFB);
+        const blob = new Blob([readFileSync(MP4)]);
+        for (let i = 0; i < 4; i++) ff.transcode(blob, { video: { codec: "libvpx", maxSize: 640 }, format: "webm", onProgress() {}, onLog() {}, logLevel: "info" }).catch(() => {});
+        ff.transcode(MP4, { video: { codec: "h264", maxSize: 320 } }).catch(() => {});
+        ff.frames(MP4, { width: 32 }).next().catch(() => {});
+        setTimeout(() => process.exit(3), ${ms});`);
+      expect([ms, r.signal, r.status]).toEqual([ms, null, 3]);
+    }
+  }, 60_000);
 
   it("a worker_thread terminated mid-job doesn't take the process down", () => {
     const r = child(`import { Worker } from "node:worker_threads";

@@ -11,7 +11,9 @@
 
 #include <napi.h>
 
+#include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <functional>
@@ -20,6 +22,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <thread>
 
 #include "ffb/ffb.hpp"
@@ -319,6 +322,56 @@ int levelNumber(const std::string& s) {
 struct JobContext;
 void onEnvCleanup(void* arg);
 
+/// Threads running the core, so that process exit can stop them first.
+/// process.exit() on the main thread runs no env cleanup hooks: it calls
+/// exit(), which destroys static objects (OpenSSL's, libc++'s, ours) while a
+/// job's thread may still be decoding with them: a SIGSEGV now and then. The
+/// atexit hook cancels every job and waits (bounded) until no thread is in the
+/// core; a thread that leaves it after exit began parks for good instead of
+/// touching N-API or anything static again.
+class CoreThreads {
+ public:
+  static CoreThreads& get() {
+    static CoreThreads* self = new CoreThreads;  // never destroyed: used during exit
+    return *self;
+  }
+  void enter(ffb::Job* job) {
+    std::lock_guard<std::mutex> l(m_);
+    jobs_.insert(job);
+    if (exiting_) job->cancel();
+  }
+  void leave(ffb::Job* job) {
+    std::unique_lock<std::mutex> l(m_);
+    jobs_.erase(jobs_.find(job));
+    cv_.notify_all();
+    if (exiting_) for (;;) park_.wait(l);  // the process ends around this thread
+  }
+  void atExit() {
+    std::unique_lock<std::mutex> l(m_);
+    exiting_ = true;
+    for (auto* j : jobs_) j->cancel();
+    cv_.wait_for(l, std::chrono::seconds(5), [&] { return jobs_.empty(); });
+  }
+
+ private:
+  std::mutex m_;
+  std::condition_variable cv_, park_;
+  std::multiset<ffb::Job*> jobs_;
+  bool exiting_ = false;
+};
+
+/// The calling thread is in the core for this scope.
+class InCore {
+ public:
+  explicit InCore(ffb::Job& job) : job_(&job) { CoreThreads::get().enter(job_); }
+  ~InCore() { CoreThreads::get().leave(job_); }
+  InCore(const InCore&) = delete;
+  InCore& operator=(const InCore&) = delete;
+
+ private:
+  ffb::Job* job_;
+};
+
 struct JobContext {
   ffb::Job job;
   std::vector<Napi::Reference<Napi::Value>> keep;  // byte inputs, alive for the job; touched on the JS thread only
@@ -505,6 +558,7 @@ Napi::Value Run(const Napi::CallbackInfo& info) {
   ctx->watch(env, ctx);
 
   std::thread([ctx, task, ins = std::move(ins), out = std::move(out), options, outcome, done, settleOnJs]() mutable {
+    std::optional<InCore> inCore(std::in_place, ctx->job);
     try {
       if (task == "probe") outcome->result = ffb::probe(ctx->job, ins.at(0), options);
       else if (task == "transcode") outcome->result = ffb::transcode(ctx->job, ins, out, options);
@@ -518,6 +572,7 @@ Napi::Value Run(const Napi::CallbackInfo& info) {
     // Free inputs (and JS callbacks) before settling.
     ins.clear();
     out = ffb::Output{};
+    inCore.reset();
     done.BlockingCall([outcome, settleOnJs, ctx](Napi::Env env, Napi::Function) {
       try {
         if (outcome->ok) {
@@ -687,6 +742,7 @@ Napi::Value Open(const Napi::CallbackInfo& info) {
     auto failure = std::make_shared<Failure>();
     auto info = std::make_shared<std::string>();
     bool ok = false;
+    std::optional<InCore> inCore(std::in_place, state->ctx->job);
     try {
       if (state->ctx->job.cancelled()) throw ffb::Error(ffb::Code::Aborted, "aborted");
       state->reader = kind == "frames" ? ffb::openFrames(state->ctx->job, in, options) : ffb::openSamples(state->ctx->job, in, options);
@@ -697,6 +753,7 @@ Napi::Value Open(const Napi::CallbackInfo& info) {
     }
     in = ffb::Input{};
     if (!ok) state->reader.reset();
+    inCore.reset();
     state->done.BlockingCall([state, ok, failure, info, deferred](Napi::Env env, Napi::Function) {
       try {
         if (!ok) {
@@ -720,11 +777,14 @@ Napi::Value Open(const Napi::CallbackInfo& info) {
             auto frame = std::make_shared<std::optional<ffb::Frame>>();
             auto failure = std::make_shared<Failure>();
             bool ok = false;
-            try {
-              if (!state->closed) *frame = state->reader->next();
-              ok = true;
-            } catch (...) {
-              *failure = failureOf(std::current_exception());
+            {
+              InCore inCore(state->ctx->job);
+              try {
+                if (!state->closed) *frame = state->reader->next();
+                ok = true;
+              } catch (...) {
+                *failure = failureOf(std::current_exception());
+              }
             }
             state->done.BlockingCall([state, frame, failure, ok, d](Napi::Env env, Napi::Function) {
               try {
@@ -749,7 +809,10 @@ Napi::Value Open(const Napi::CallbackInfo& info) {
           state->ctx->job.cancel();
           state->begin(env);
           state->serial->post([state, d]() {
-            state->reader.reset();
+            {
+              InCore inCore(state->ctx->job);
+              state->reader.reset();
+            }
             state->done.BlockingCall([state, d](Napi::Env env, Napi::Function) {
               try {
                 d->Resolve(env.Undefined());
@@ -785,6 +848,8 @@ Napi::Value Capabilities(const Napi::CallbackInfo& info) { return Napi::String::
 Napi::Value Version(const Napi::CallbackInfo& info) { return Napi::String::New(info.Env(), ffb::ffmpegVersion()); }
 
 Napi::Object Init(Napi::Env env, Napi::Object exports) {
+  static std::once_flag hooked;
+  std::call_once(hooked, [] { std::atexit([] { CoreThreads::get().atExit(); }); });
   exports.Set("run", Napi::Function::New(env, Run));
   exports.Set("open", Napi::Function::New(env, Open));
   exports.Set("capabilities", Napi::Function::New(env, Capabilities));

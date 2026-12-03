@@ -24,6 +24,10 @@
 #include "internal.hpp"
 
 extern "C" {
+#include <libavcodec/bsf.h>
+}
+
+extern "C" {
 #include <libavutil/time.h>
 }
 
@@ -450,7 +454,14 @@ class Engine {
   void drainEncoder(AVCodecContext* enc, AVStream* st);
   void sendFrame(AVCodecContext* enc, AVStream* st, AVFrame* frame, const char* what);
   void write(AVPacket* pkt, AVStream* st, AVRational from);
+  void writeLocked(AVPacket* pkt, AVStream* st, AVRational from);
+  void startHeldOutput();
   void checkOutputLimit();
+  // The header waits for the first video packet when the muxer needs parameter
+  // sets the encoder only gives in-band (MediaCodec H.264/HEVC into Matroska).
+  struct HeldPacket { PacketPtr pkt; AVStream* st; AVRational from; };
+  bool headerHeld_ = false;
+  std::vector<HeldPacket> held_;
   AVStream* newStream() {
     AVStream* st = avformat_new_stream(out_->fmt, nullptr);
     if (!st) throw Error(Code::Internal, "out of memory");
@@ -766,7 +777,8 @@ void Engine::openVideoEncoder(InputFile& in, AVStream* ist) {
     if (outRgb) c->colorspace = c->colorspace == AVCOL_SPC_RGB ? AVCOL_SPC_RGB : AVCOL_SPC_UNSPECIFIED;
     // MediaCodec makes a global header by encoding a dummy frame, sending EOS
     // and flushing; Codec2's software encoders never take input again after
-    // that. MP4 and Matroska read the parameter sets from the first packet.
+    // that. MP4/MOV read the parameter sets from the first packet; for other
+    // muxers the header waits for that packet (see headerHeld_).
     bool mediacodec = std::strstr(codec->name, "_mediacodec") != nullptr;
     if ((out_->fmt->oformat->flags & AVFMT_GLOBALHEADER) && !mediacodec) c->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
 
@@ -963,8 +975,67 @@ std::string Engine::audioChain(AVStream* ist, double base, const Segment& seg) c
 
 // -- writing -------------------------------------------------------------------
 
+namespace {
+/** Copies the parameter sets in an encoded packet (H.264/HEVC, Annex B) into par->extradata. */
+bool extradataFromPacket(AVCodecParameters* par, const AVPacket* in) {
+  const AVBitStreamFilter* f = av_bsf_get_by_name("extract_extradata");
+  AVBSFContext* bsf = nullptr;
+  if (!f || av_bsf_alloc(f, &bsf) < 0) return false;
+  bool ok = false;
+  PacketPtr p = makePacket();
+  if (avcodec_parameters_copy(bsf->par_in, par) >= 0 && av_bsf_init(bsf) >= 0 && av_packet_ref(p.get(), in) >= 0 &&
+      av_bsf_send_packet(bsf, p.get()) >= 0 && av_bsf_receive_packet(bsf, p.get()) >= 0) {
+    size_t n = 0;
+    const uint8_t* d = av_packet_get_side_data(p.get(), AV_PKT_DATA_NEW_EXTRADATA, &n);
+    if (d && n > 0 && n < (1u << 20)) {
+      av_freep(&par->extradata);
+      par->extradata = static_cast<uint8_t*>(av_mallocz(n + AV_INPUT_BUFFER_PADDING_SIZE));
+      if (par->extradata) {
+        std::memcpy(par->extradata, d, n);
+        par->extradata_size = static_cast<int>(n);
+        ok = true;
+      }
+    }
+  }
+  av_bsf_free(&bsf);
+  return ok;
+}
+}  // namespace
+
+void Engine::startHeldOutput() {
+  // Called with writeMutex_ held.
+  headerHeld_ = false;
+  AVDictionary* opts = nullptr;
+  try {
+    out_->writeHeader(&opts);
+  } catch (...) {
+    av_dict_free(&opts);
+    throw;
+  }
+  av_dict_free(&opts);
+  auto held = std::move(held_);
+  held_.clear();
+  for (auto& h : held) writeLocked(h.pkt.get(), h.st, h.from);
+}
+
 void Engine::write(AVPacket* pkt, AVStream* st, AVRational from) {
   std::lock_guard<std::mutex> lock(writeMutex_);
+  if (headerHeld_) {
+    if (st != video_.st) {
+      // Audio and subtitles before the first video packet wait with the header.
+      PacketPtr copy = makePacket();
+      check(job_, av_packet_ref(copy.get(), pkt), Code::Internal, "holding a packet");
+      held_.push_back({std::move(copy), st, from});
+      return;
+    }
+    if (!extradataFromPacket(video_.st->codecpar, pkt))
+      job_.log(AV_LOG_WARNING, "[muxen] the first video packet has no parameter sets");
+    startHeldOutput();
+  }
+  writeLocked(pkt, st, from);
+}
+
+void Engine::writeLocked(AVPacket* pkt, AVStream* st, AVRational from) {
   pkt->stream_index = st->index;
   if (st == video_.st && !video_.copy && pkt->pts != AV_NOPTS_VALUE) {
     auto it = video_.durations.find(pkt->pts);
@@ -1567,7 +1638,12 @@ Result Engine::run() {
   AVDictionary* muxOpts = nullptr;
   if (!opt_.faststart) av_dict_set(&muxOpts, "movflags", "", 0);
   meter_ = std::make_unique<ProgressMeter>(job_, totalDuration_);
-  out_->writeHeader(&muxOpts);
+  if (video_.enc && !video_.copy && !coverOut && video_.st->codecpar->extradata_size == 0 &&
+      (out_->fmt->oformat->flags & AVFMT_GLOBALHEADER) && !isMovFamily(out_->fmt->oformat) &&
+      (video_.st->codecpar->codec_id == AV_CODEC_ID_H264 || video_.st->codecpar->codec_id == AV_CODEC_ID_HEVC))
+    headerHeld_ = true;  // MP4/MOV take the avcC from the first packet themselves (delay_moov / moov-last)
+  else
+    out_->writeHeader(&muxOpts);
   av_dict_free(&muxOpts);
   if (coverOut) {
     // The picture goes first: MP3 and FLAC hold the audio back until they have it.
@@ -1601,6 +1677,10 @@ Result Engine::run() {
   if (audio_.enc) {
     sendAudio(true);
     encodeAudio(nullptr);
+  }
+  if (headerHeld_) {
+    std::lock_guard<std::mutex> lock(writeMutex_);
+    startHeldOutput();  // no video packet came: the muxer says what it thinks of that
   }
   out_->writeTrailer();
   checkOutputLimit();

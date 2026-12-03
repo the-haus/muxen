@@ -297,6 +297,65 @@ int main(int argc, char** argv) {
     r->next();
   }, "ABORTED");
 
+  // Transcode sessions: the video encoded "outside" by a fake encoder that
+  // answers each frame with a packet (bytes the muxer doesn't look into).
+  const uint8_t avcc[] = {1, 0x64, 0, 0x1f, 0xff, 0xe1, 0, 4, 0x67, 0x64, 0, 0x1f, 1, 0, 4, 0x68, 0xee, 0x3c, 0x80};
+  auto session = [&](const std::vector<ffb::Input>& ins, const std::string& opts, size_t abandonAfter = SIZE_MAX, bool reorder = false) {
+    ffb::Job j;
+    auto s = ffb::openTranscode(j, ins, ffb::Output{}, opts);
+    std::string cfg = s->config();
+    if (cfg == "null") throw std::runtime_error("no external video: " + opts);
+    size_t n = 0;
+    int64_t held = -1;
+    while (auto f = s->next()) {
+      if (f->data.size() != static_cast<size_t>(f->width * f->height * 3 / 2)) throw std::runtime_error("frame size");
+      if (n == 0 && !f->keyframe) throw std::runtime_error("the first frame isn't a keyframe");
+      const uint8_t pkt[] = {0, 0, 0, 2, 0x65, static_cast<uint8_t>(n)};
+      if (reorder && n == 1) { held = f->timestamp; n++; continue; }
+      s->packet(pkt, sizeof pkt, f->timestamp, f->keyframe, n == 0 ? avcc : nullptr, n == 0 ? sizeof avcc : 0);
+      if (held >= 0) { s->packet(pkt, sizeof pkt, held, false, nullptr, 0); held = -1; }
+      if (++n >= abandonAfter) return n;  // dropped mid-way: everything released
+    }
+    ffb::Result r = s->finish("fake", false);
+    if (r.json.find("\"encoder\":\"fake\"") == std::string::npos) throw std::runtime_error("result: " + r.json);
+    if (r.bytes.empty()) throw std::runtime_error("no output");
+    ffb::Job pj;
+    std::string probe = ffb::probe(pj, mem(r.bytes), "").json;
+    if (probe.find("\"frames\":" + std::to_string(n)) == std::string::npos) throw std::runtime_error("frames: " + probe.substr(0, 400));
+    return n;
+  };
+  auto still = slurp("still.jpg");
+  expect("session: a transcode", Expect::Ok, [&] { session({mem(mp4)}, R"({"video":{"codec":"h264","hardware":"prefer","maxSize":160},"audio":"aac"})"); });
+  expect("session: a join of trimmed inputs", Expect::Ok, [&] {
+    session({mem(mp4), mem(mp4)}, R"({"video":{"codec":"h264","hardware":"prefer","maxSize":160},"segments":[{"start":1,"end":2},{"start":3}]})");
+  });
+  expect("session: a graph", Expect::Ok, [&] {
+    session({mem(mp4), mem(still)},
+            R"({"inputs":[{"start":0.5,"end":2},{"loop":true,"fps":30,"duration":1.5}],"graph":"[0:v]scale=320:180,setsar=1[a];[1:v]scale=320:180,setsar=1[b];[a][b]concat=n=2:v=1:a=0[v]","map":{"video":"[v]","audio":"[0:a]"},"video":{"codec":"h264","hardware":"prefer","fps":30}})");
+  });
+  expect("session: abandoned mid-way", Expect::Ok, [&] { session({mem(mp4)}, R"({"video":{"codec":"h264","hardware":"prefer","maxSize":160}})", 7); });
+  expect("session: frames out of order", Expect::Error, [&] { session({mem(mp4)}, R"({"video":{"codec":"h264","hardware":"prefer","maxSize":160}})", SIZE_MAX, true); }, "UNSUPPORTED");
+  expect("session: a packet for no frame", Expect::Error, [&] {
+    ffb::Job j;
+    auto s = ffb::openTranscode(j, {mem(mp4)}, ffb::Output{}, R"({"video":{"codec":"h264","hardware":"prefer","maxSize":160}})");
+    const uint8_t pkt[] = {0, 0, 0, 1, 0x65};
+    s->packet(pkt, sizeof pkt, 123456789, true, avcc, sizeof avcc);
+  }, "INTERNAL");
+  expect("session: cancelled", Expect::Error, [&] {
+    ffb::Job j;
+    auto s = ffb::openTranscode(j, {mem(mp4)}, ffb::Output{}, R"({"video":{"codec":"h264","hardware":"prefer","maxSize":160}})");
+    s->next();
+    j.cancel();
+    while (s->next()) {}
+  }, "ABORTED");
+  expect("session: not for the caller (VP9)", Expect::Ok, [&] {
+    ffb::Job j;
+    auto s = ffb::openTranscode(j, {mem(mp4)}, ffb::Output{}, R"({"format":"webm","video":{"codec":"vp9","hardware":"prefer","maxSize":64,"preset":"fastest"},"end":1})");
+    if (s->config() != "null") throw std::runtime_error("vp9 handed out");
+    if (s->next()) throw std::runtime_error("a frame for nobody");
+    if (s->finish("", false).bytes.empty()) throw std::runtime_error("no output");
+  });
+
   std::printf("%d/%d cases passed\n", gCases - gFailures, gCases);
   return gFailures ? 1 : 0;
 }

@@ -184,6 +184,42 @@ Result probe(Job& job, const Input& input, const std::string& options);
 /// inputs are joined end to end. → TranscodeResult (+ bytes if in memory)
 Result transcode(Job& job, const std::vector<Input>& inputs, const Output& output, const std::string& options);
 
+/// A picture for an encoder outside the core (WebCodecs in a browser).
+struct EncoderFrame {
+  int64_t timestamp = 0;  ///< µs; the packet made from it carries the same
+  int64_t duration = 0;   ///< µs
+  bool keyframe = false;  ///< Code it as a keyframe (the keyframe interval)
+  int width = 0, height = 0;
+  std::vector<uint8_t> data;  ///< I420: Y, then U, then V, tightly packed
+};
+
+/// transcode(), step by step, with its video encoded by the caller: the
+/// frames come out of the core's decoders and filter graphs, the caller
+/// encodes them, and the packets come back to be muxed with the rest.
+/// Only H.264 into MP4/MOV/Matroska is handed out; anything else is encoded
+/// inside, as by transcode(), and next() returns no frames.
+class TranscodeSession {
+ public:
+  virtual ~TranscodeSession() = default;
+  /// JSON: what the caller's encoder is to make (codec, size, frame rate,
+  /// bitrate, keyframe interval, profile, colour), or "null" when the video
+  /// isn't the caller's to encode.
+  virtual std::string config() = 0;
+  /// Runs the job until the next frame for the caller; nullopt once every
+  /// frame is out (and everything else read).
+  virtual std::optional<EncoderFrame> next() = 0;
+  /// An encoded frame (AVCC, length-prefixed NAL units) for the frame of
+  /// `timestamp`, in decode order. `config` (the avcC record) comes with the first.
+  virtual void packet(const uint8_t* data, size_t size, int64_t timestamp, bool keyframe,
+                      const uint8_t* config, size_t configSize) = 0;
+  /// After the last packet: flushes the audio, writes the trailer. → TranscodeResult
+  /// (+ bytes if in memory), its video.encoder `encoder`.
+  virtual Result finish(const std::string& encoder, bool hardware) = 0;
+};
+
+/// Opens the inputs and the output and plans the streams, as transcode() does.
+std::unique_ptr<TranscodeSession> openTranscode(Job& job, std::vector<Input> inputs, Output output, const std::string& options);
+
 /// One still frame as JPEG/PNG/WebP. → ImageResult + bytes
 Result thumbnail(Job& job, const Input& input, const std::string& options);
 

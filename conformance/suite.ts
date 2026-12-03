@@ -342,6 +342,31 @@ export function conformance(api: Api, h: Harness) {
       }
       expect(n).toBe(3);
     });
+    run("seeks a reader, forward, back and after the end", async () => {
+      const reader = api.frames(fixture("h264-aac.mp4"), { pixelFormat: "gray", width: 32 });
+      expect((await reader.next()).value.time).toBeCloseTo(0, 3);
+      await reader.seek(3);
+      expect((await reader.next()).value.time).toBeCloseTo(3, 2);
+      expect((await reader.next()).value.time).toBeCloseTo(3 + 1 / 30, 2);
+      await reader.seek("0:01.5");
+      expect((await reader.next()).value.time).toBeCloseTo(1.5, 2);
+      let n = 0;
+      for await (const _ of { [Symbol.asyncIterator]: () => reader }) n++;  // to the end, without closing
+      expect(n).toBe(104);
+      await reader.seek(4.9);
+      const f = await reader.next();
+      expect(f.done).toBe(false);
+      expect(f.value.time).toBeGreaterThan(4.89);
+      await reader.close();
+      await rejectsWith(expect, reader.seek(1), InvalidArgumentError);
+      const s = api.samples(fixture("stereo.wav"), { channels: 1, end: 2 });
+      await s.seek(1.25);
+      const c = await s.next();
+      expect(c.value.time).toBeCloseTo(1.25, 3);
+      await s.seek(2.5);  // past `end`: nothing
+      expect((await s.next()).done).toBe(true);
+      await s.close();
+    });
     run("yields PCM chunks", async () => {
       let total = 0;
       for await (const c of api.samples(fixture("stereo.wav"), { sampleRate: 8000, channels: 1, chunkSize: 800 })) {

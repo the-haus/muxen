@@ -19,6 +19,10 @@ All notable changes to Muxen.
 - `thumbnails()` opens the input once: one demuxer and decoder, times taken in
   order of time, decoding on instead of seeking when the next time is near.
   1.4–3× faster than one `thumbnail()` per time in Node.js, 1.5–4.3× in WebAssembly.
+- `frames()` and `samples()` readers have `seek(time)`: the next frame is the
+  first at or after `time`, forward, back, or after the end (scrubbing). The
+  input is opened again there, so it works on every engine but not on one-shot
+  streams.
 - The `standard` profile adds the `colorbalance`, `colorlevels`,
   `colortemperature`, `vibrance` and `mix` filters (rebuild FFmpeg:
   `node build/build.mjs <target> --only ffmpeg --clean`). `eq` stays out: it

@@ -740,6 +740,15 @@ export interface MediaReader<T, Info> extends AsyncIterableIterator<T> {
   info(): Promise<Info>;
   /** Stop and free the decoder. Breaking out of `for await` does this too. */
   close(): Promise<void>;
+  /**
+   * Go to `time` (input time, frame-exact), as if the reader had been opened
+   * with `start: time`: the next frame is the first at or after it, the next
+   * chunk starts there. Works after the end too, for scrubbing back;
+   * not after `close()`. The input is opened again at that point (a few
+   * milliseconds), so it can't be a one-shot stream. An `end` stays where it
+   * was; a `duration` counts from the first `start`.
+   */
+  seek(time: Time): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------

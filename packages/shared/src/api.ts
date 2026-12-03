@@ -531,41 +531,69 @@ export function createApi(engine: Engine): Api {
     options: (FramesOptions | SamplesOptions) | undefined,
     map: (f: import("./engine.js").NativeFrame) => T,
   ): MediaReader<T, Info> {
-    const st = readerState(options?.signal);
-    const open = () =>
-      (st.opened ??= (async () => {
-        checkSignal(options);
+    let st = readerState(options?.signal);
+    let opts = options;
+    let closed = false;
+    // An absolute end survives seeks (a duration counts from the first start).
+    const endAbs = options?.end !== undefined ? seconds(options.end)
+      : options?.duration !== undefined ? seconds(options.start ?? 0) + seconds(options.duration) : undefined;
+    const open = (s: ReaderState) =>
+      (s.opened ??= (async () => {
+        checkSignal(opts);
         const f: UserFault = {};
         try {
-          const job = jobFrom(options);
-          st.input = await input(src, st.abort.signal);
-          if (st.abort.signal.aborted) throw new AbortError();
-          return await engine.open(kind, guardInput(st.input, f), optionsJson(options), { ...job, signal: st.abort.signal });
+          const job = jobFrom(opts);
+          s.input = await input(src, s.abort.signal);
+          if (s.abort.signal.aborted) throw new AbortError();
+          return await engine.open(kind, guardInput(s.input, f), optionsJson(opts), { ...job, signal: s.abort.signal });
         } catch (e) {
-          if (st.abort.signal.aborted) throw new AbortError();
+          if (s.abort.signal.aborted) throw new AbortError();
           throw jobError(e, f);
         }
       })());
-    const close = () => closeReader(st);
+    const close = () => {
+      closed = true;
+      return closeReader(st);
+    };
     const it: MediaReader<T, Info> = {
       async info() {
-        return JSON.parse((await open()).info) as Info;
+        return JSON.parse((await open(st)).info) as Info;
       },
       async next() {
-        if (st.done) return { value: undefined, done: true };
-        try {
-          const r = await open();
-          if (st.done) return { value: undefined, done: true };
-          const f = await r.next();
-          if (!f) {
-            await close();
-            return { value: undefined, done: true };
+        while (true) {
+          const s = st;
+          if (s.done) return { value: undefined, done: true };
+          try {
+            const r = await open(s);
+            if (s !== st) continue;  // sought meanwhile: read from the new place
+            if (s.done) return { value: undefined, done: true };
+            const f = await r.next();
+            if (s !== st) continue;
+            if (!f) {
+              await closeReader(s);
+              return { value: undefined, done: true };
+            }
+            return { value: map(f), done: false };
+          } catch (e) {
+            if (s !== st) continue;
+            await closeReader(s);
+            throw toError(e);
           }
-          return { value: map(f), done: false };
-        } catch (e) {
-          await close();
-          throw toError(e);
         }
+      },
+      async seek(time) {
+        if (closed) throw new InvalidArgumentError("the reader is closed");
+        const t = seconds(time);
+        if (t < 0) throw new InvalidArgumentError("seek: the time must be ≥ 0");
+        if (st.input?.kind === "stream")
+          throw new InvalidArgumentError("seek needs an input that can be read again: a path, URL, bytes, Blob or random-access source");
+        checkSignal(options);
+        const old = st;
+        st = readerState(options?.signal);
+        if (endAbs !== undefined && t >= endAbs) st.done = true;  // past the end: nothing more
+        abandoned?.register(it, finalizer(st), st);
+        opts = { ...options, start: t, end: endAbs, duration: undefined } as typeof options;
+        await closeReader(old);
       },
       async return() {
         await close();

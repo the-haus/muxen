@@ -462,6 +462,76 @@ export interface TranscodeOptions extends JobOptions {
   faststart?: boolean;
 }
 
+/**
+ * One input of a filter graph ({@link GraphTranscodeOptions}): the media and
+ * how much of it the graph sees. It is input N of the graph, its streams
+ * `[N:v]` and `[N:a]` (also `[N:v:K]`, the K-th video stream, and `[N:K]`,
+ * stream K by index). Each stream reaches the graph upright (rotation
+ * applied), with square pixels, deinterlaced, SDR, starting at 0 (after
+ * `start`).
+ */
+export interface GraphInput {
+  input: InputSource;
+  /** Start reading here (input time); frame-exact. */
+  start?: Time;
+  /** Stop here (input time). */
+  end?: Time;
+  /** Length to keep from `start` (overrides `end`); with `loop`, how long the repeats last. */
+  duration?: Time;
+  /**
+   * Repeat the input until `duration` (required): a still picture (PNG, JPEG,
+   * WebP) becomes a video at `fps`; a clip plays again from `start`. Without
+   * `loop` a picture is a single frame, which is what `zoompan` wants.
+   */
+  loop?: boolean;
+  /** The frame rate a looped picture is repeated at. Default 30. */
+  fps?: number;
+  /** Apply the rotation phones record in metadata. Default true. */
+  autoRotate?: boolean;
+}
+
+/**
+ * `transcode({ inputs, graph, map, … })`: several inputs through one FFmpeg
+ * filter graph (`-filter_complex`) into one output.
+ *
+ * The output's video and audio are encoded as `video` and `audio` say (size,
+ * fit, rate, codec, quality…), applied to what the graph puts out. Streams
+ * can't be copied. Subtitles and chapters aren't written.
+ */
+export interface GraphTranscodeOptions extends Omit<TranscodeOptions, "start" | "end" | "duration" | "segments" | "subtitles"> {
+  /** The inputs, numbered from 0 in the graph. A bare source is `{ input: source }`. */
+  inputs: Array<GraphInput | InputSource>;
+  /**
+   * The filter graph, in FFmpeg's `-filter_complex` syntax:
+   * `"[0:v][1:v]overlay=10:10:enable='between(t,1,3)'[v];[0:a][1:a]amix=inputs=2[a]"`.
+   * Every graph input needs a label (`[0:v]`). Files in `files` are named
+   * `{name}`: `"[0:v]lut3d=file={looks/neon.cube}[v]"`. Omitted: the inputs'
+   * streams as `map` names them (default `[0:v]` and `[0:a]`).
+   */
+  graph?: string;
+  /**
+   * Which of the graph's outputs become the output's video and audio, by
+   * label (`"[v]"` or `"v"`), or an input's stream (`"[1:a]"`). `false`
+   * writes none. Default: the graph's first video and first audio output.
+   */
+  map?: { video?: string | false; audio?: string | false };
+  /**
+   * Files the graph's filters read (a `lut3d` .cube, a `curves` .acv…), by
+   * name: `{ "looks/neon.cube": bytes }`, referenced in the graph as
+   * `{looks/neon.cube}`. Any input source works (bytes, a `Blob`, a path in
+   * Node.js); each is written to a private temporary directory (on the web,
+   * the module's memory) for the job and removed after. Names: letters,
+   * digits, `. _ - /`; the extension is kept, as filters choose a parser by it.
+   */
+  files?: Record<string, InputSource>;
+  /**
+   * The output's length: it is cut here, and progress is measured against
+   * it. Without it, progress is estimated from how far the inputs are read
+   * (`Progress.duration` is then an extrapolation).
+   */
+  duration?: Time;
+}
+
 export interface TranscodeResult {
   /** The muxer used. */
   format: string;
@@ -539,8 +609,12 @@ export interface ThumbnailResult {
   time: number | null;
 }
 
+/**
+ * Several stills from one opening of the input: one demuxer and decoder,
+ * seeking from time to time (in order of time, whatever order they're asked in).
+ */
 export interface ThumbnailsOptions extends Omit<ThumbnailOptions, "at"> {
-  /** Evenly spaced thumbnails (from 5 % to 95 % of the duration). */
+  /** Evenly spaced thumbnails (from 5 % to 95 % of the duration). Default 8. */
   count?: number;
   /** Or these exact times: one thumbnail each, in the order given (duplicates too). */
   times?: Time[];

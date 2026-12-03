@@ -181,7 +181,7 @@ describe("errors from the caller's code", () => {
   it("progress and log callbacks that throw don't break the job", async () => {
     let progress = 0, logs = 0;
     const r = await api.transcode(mp4, {
-      video: { maxSize: 160 }, format: "mp4", logLevel: "info",
+      video: { maxSize: 160 }, format: "mp4", logLevel: "verbose",
       onProgress: () => { progress++; throw new Error("p"); },
       onLog: () => { logs++; throw new Error("l"); },
     });

@@ -14,6 +14,8 @@ import type {
   Capabilities,
   FramesInfo,
   FramesOptions,
+  GraphInput,
+  GraphTranscodeOptions,
   InputSource,
   JobOptions,
   MediaReader,
@@ -229,6 +231,20 @@ export interface Api {
    * Pass an array to join inputs end to end.
    */
   transcode(input: InputSource | InputSource[], options?: TranscodeOptions): Promise<TranscodeResult>;
+  /**
+   * Several inputs through one FFmpeg filter graph (`-filter_complex`):
+   * overlays, mixes, cross-fades, edits. See {@link GraphTranscodeOptions}.
+   *
+   * ```ts
+   * await transcode({
+   *   inputs: [{ input: clip, start: 2, end: 7 }, { input: logo, loop: true, duration: 5 }],
+   *   graph: "[0:v][1:v]overlay=W-w-24:24:enable='between(t,1,4)'[v]",
+   *   map: { video: "[v]", audio: "[0:a]" },
+   *   video: { codec: "h264", maxSize: 1280 },
+   * });
+   * ```
+   */
+  transcode(job: GraphTranscodeOptions): Promise<TranscodeResult>;
   /** One still picture from a video (or an audio file's cover art). */
   thumbnail(input: InputSource, options?: ThumbnailOptions): Promise<ThumbnailResult>;
   /** Several stills: `count` evenly spaced, or at `times`. */
@@ -350,7 +366,8 @@ export function createApi(engine: Engine): Api {
       });
     },
 
-    transcode(src, options = {}) {
+    transcode(src: InputSource | InputSource[] | GraphTranscodeOptions, options: TranscodeOptions = {}) {
+      if (isGraphJob(src)) return graphTranscode(src);
       return run(async () => {
         const sources = Array.isArray(src) ? src : [src];
         if (sources.length === 0) throw new InvalidArgumentError("transcode needs at least one input");
@@ -374,20 +391,29 @@ export function createApi(engine: Engine): Api {
       });
     },
 
-    async thumbnails(src, options) {
-      checkSignal(options);
-      let times = options.times?.map(seconds);
-      if (!times) {
-        const count = options.count ?? 8;
-        if (!Number.isInteger(count) || count < 1 || count > 1000) throw new InvalidArgumentError("count must be 1–1000");
-        const info = await api.probe(src, { signal: options.signal });
-        const d = info.duration ?? info.video?.duration ?? 0;
-        times = Array.from({ length: count }, (_, i) => (count === 1 ? d / 2 : d * (0.05 + (0.9 * i) / (count - 1))));
-      }
-      const out: ThumbnailResult[] = [];
-      const { count: _c, times: _t, ...rest } = options;
-      for (const at of times) out.push(await api.thumbnail(src, { ...rest, at }));
-      return out;
+    thumbnails(src, options) {
+      return run(async () => {
+        checkSignal(options);
+        const { count, times, ...rest } = options;
+        if (times) {
+          if (!Array.isArray(times)) throw new InvalidArgumentError("times must be an array");
+          times.forEach(seconds);  // the same errors as one thumbnail's `at`
+          if (times.length === 0) return [];
+          if (times.length > 1000) throw new InvalidArgumentError("at most 1000 times");
+        } else if (count !== undefined && (!Number.isInteger(count) || count < 1 || count > 1000)) {
+          throw new InvalidArgumentError("count must be 1–1000");
+        }
+        // One job: the input is opened once and sought from time to time.
+        const r = await execute("thumbnail", [src], options, times ? { ...rest, times } : { ...rest, count: count ?? 8 });
+        const meta = JSON.parse(r.json) as { images: Array<Omit<ThumbnailResult, "data"> & { size: number }> };
+        const bytes = r.data ?? new Uint8Array();
+        let at = 0;
+        return meta.images.map(({ size, ...m }) => {
+          const data = bytes.slice(at, at + size);
+          at += size;
+          return { ...m, data };
+        });
+      });
     },
 
     waveform(src, options) {
@@ -477,6 +503,28 @@ export function createApi(engine: Engine): Api {
 
   let capsPromise: Promise<Capabilities> | undefined;
 
+  /** transcode({ inputs, graph, map, files }): the media inputs, then the files, as one job's inputs. */
+  function graphTranscode(job: GraphTranscodeOptions): Promise<TranscodeResult> {
+    return run(async () => {
+      const { inputs, files = {}, ...options } = job;
+      if (!Array.isArray(inputs) || inputs.length === 0) throw new InvalidArgumentError("inputs must be a non-empty array");
+      if (options.graph !== undefined && typeof options.graph !== "string") throw new InvalidArgumentError("graph must be a string");
+      if (typeof files !== "object" || files === null || Array.isArray(files)) throw new InvalidArgumentError("files must be an object of name → source");
+      const list: GraphInput[] = inputs.map((i) => (isGraphInput(i) ? i : { input: i }));
+      const names = Object.keys(files);
+      const sources = [...list.map((i) => i.input), ...names.map((n) => files[n]!)];
+      const opts = { ...options } as GraphTranscodeOptions;
+      if (typeof opts.video === "string") opts.video = { codec: opts.video };
+      if (typeof opts.audio === "string") opts.audio = { codec: opts.audio };
+      const core = { ...opts, inputs: list.map(({ input: _i, ...rest }) => rest), files: names };
+      const r = await execute("transcode", sources, options, core, () => output(options.output, options.format));
+      const result = JSON.parse(r.json) as TranscodeResult;
+      if (r.data) result.data = r.data;
+      result.mimeType = mimeTypeFor(result.format, result.video != null);
+      return result;
+    });
+  }
+
   function reader<T, Info>(
     kind: "frames" | "samples",
     src: InputSource,
@@ -533,6 +581,16 @@ export function createApi(engine: Engine): Api {
   }
 
   return api;
+}
+
+/** `transcode({ inputs })`: no input source has an `inputs` array. */
+function isGraphJob(x: unknown): x is GraphTranscodeOptions {
+  return typeof x === "object" && x !== null && !Array.isArray(x) && Array.isArray((x as { inputs?: unknown }).inputs);
+}
+
+/** `{ input, start, … }` rather than a source itself (no source has an `input` key). */
+function isGraphInput(x: unknown): x is GraphInput {
+  return typeof x === "object" && x !== null && !ArrayBuffer.isView(x) && "input" in x;
 }
 
 /** Whether a path's extension implies a container, for engines that need it. */

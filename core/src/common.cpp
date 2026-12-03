@@ -187,6 +187,7 @@ static int64_t seekPacket(void* o, int64_t offset, int whence) {
 }
 
 static constexpr int kIoBuffer = 256 * 1024;
+static constexpr int64_t kWavProbe = 64 * 1024;
 
 InputFile::InputFile(Job& j, const Input& input, bool findStreamInfo) : job(j) {
   fmt = avformat_alloc_context();
@@ -246,6 +247,10 @@ InputFile::InputFile(Job& j, const Input& input, bool findStreamInfo) : job(j) {
     check(job, ret, Code::InvalidInput, "can't open the input");
   }
   if (findStreamInfo) {
+    // A 16-bit PCM WAV may hold DTS or AC-3 in disguise, so FFmpeg holds back
+    // its first 32 packets (~0.5 MB) and re-probes them each time the buffer
+    // doubles: ~10 ms for every WAV. 64 KiB is still dozens of DTS/AC-3 frames.
+    if (!std::strcmp(fmt->iformat->name, "wav") && fmt->probesize > kWavProbe) fmt->probesize = kWavProbe;
     ret = avformat_find_stream_info(fmt, nullptr);
     if (ret < 0) check(job, ret, Code::InvalidInput, "can't read the streams");
   }

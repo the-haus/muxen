@@ -18,6 +18,8 @@ if (!existsSync(longClip)) {
 export const JOBS = [
   { name: "probe (mp4)", api: (ff) => ff.probe(f("h264-aac.mp4")),
     cli: ["ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", f("h264-aac.mp4")] },
+  { name: "probe (wav)", api: (ff) => ff.probe(f("stereo.wav")),
+    cli: ["ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", f("stereo.wav")] },
   { name: "thumbnail (jpeg, 320)", api: (ff) => ff.thumbnail(f("h264-aac.mp4"), { at: 2, width: 320 }),
     cli: ["ffmpeg", "-v", "error", "-ss", "2", "-i", f("h264-aac.mp4"), "-frames:v", "1", "-vf", "scale=320:-2", "-f", "mjpeg", "-y", "/dev/null"] },
   { name: "remux mp4 (copy)", api: (ff) => ff.remux(f("moov-at-end.mp4"), { format: "mp4" }),

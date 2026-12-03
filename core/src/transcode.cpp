@@ -198,6 +198,9 @@ Options parse(const json& o, size_t inputCount) {
     opt.limits.maxHeight = optInt(l, "maxHeight", 1, INT32_MAX);
     opt.limits.maxPixels = optional<int64_t>(l, "maxPixels");
     opt.limits.maxOutputBytes = optional<int64_t>(l, "maxOutputBytes");
+    if (opt.limits.maxDuration && *opt.limits.maxDuration < 0) throw Error(Code::InvalidArgument, "limits.maxDuration must be ≥ 0");
+    if (opt.limits.maxPixels && *opt.limits.maxPixels < 1) throw Error(Code::InvalidArgument, "limits.maxPixels must be ≥ 1");
+    if (opt.limits.maxOutputBytes && *opt.limits.maxOutputBytes < 0) throw Error(Code::InvalidArgument, "limits.maxOutputBytes must be ≥ 0");
   }
   opt.faststart = ffb::opt<bool>(o, "faststart", true);
   return opt;
@@ -890,6 +893,7 @@ void Engine::write(AVPacket* pkt, AVStream* st, AVRational from) {
   if (std::isfinite(t)) lastTime_ = std::max(lastTime_, t);
   JobScope scope(job_);
   int ret = av_interleaved_write_frame(out_->fmt, pkt);
+  if (ret < 0 && out_->overLimit()) throw Error(Code::Limit, "the output grew past limits.maxOutputBytes");
   check(job_, ret, Code::Io, "writing the output");
   checkOutputLimit();
   meter_->update(lastTime_, video_.frames, out_->bytesWritten());
@@ -1069,7 +1073,7 @@ void Engine::runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const S
   AVStream* vst = vIdx >= 0 ? fmt->streams[vIdx] : nullptr;
   AVStream* ast = aIdx >= 0 ? fmt->streams[aIdx] : nullptr;
   if (vst && video_.enc) {
-    vdec = openDecoder(job_, vst);
+    vdec = openDecoder(job_, vst, false, opt_.limits.maxPixels.value_or(0));
     std::string args = videoSourceArgs(vdec.get(), vst->time_base);
     vg = buildGraph(job_, "buffer", args, "buffersink", videoChain(in, vst, base, seg));
   }
@@ -1135,8 +1139,14 @@ void Engine::runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const S
   auto decodeInto = [&](AVCodecContext* dec, AVPacket* pkt, Graph& g, bool isVideo) {
     JobScope scope(job_);
     int ret = avcodec_send_packet(dec, pkt);
+    auto overPixels = [&] {
+      // The decoder refuses pictures over max_pixels before allocating them;
+      // that shows here as a decode error.
+      return isVideo && opt_.limits.maxPixels && static_cast<int64_t>(dec->width) * dec->height > *opt_.limits.maxPixels;
+    };
     if (ret < 0 && ret != AVERROR(EAGAIN) && ret != AVERROR_EOF) {
       if (job_.cancelled()) throw Error(Code::Aborted, "aborted");
+      if (overPixels()) throw Error(Code::Limit, "the video has more pixels than limits.maxPixels");
       // A damaged packet: skip it, as ffmpeg does, rather than fail the job.
       job_.log(AV_LOG_WARNING, std::string("ffb: skipped a damaged ") + (isVideo ? "video" : "audio") + " packet: " + averrString(ret));
       return;
@@ -1145,6 +1155,7 @@ void Engine::runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const S
       ret = avcodec_receive_frame(dec, frame.get());
       if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) break;
       if (ret < 0) {
+        if (overPixels()) throw Error(Code::Limit, "the video has more pixels than limits.maxPixels");
         job_.log(AV_LOG_WARNING, std::string("ffb: decode error: ") + averrString(ret));
         break;
       }
@@ -1245,6 +1256,9 @@ Result Engine::run() {
     throw Error(Code::Limit, "the input is longer than limits.maxDuration (" + fmtDouble(totalDuration_) + " s)");
 
   out_ = std::make_unique<OutputFile>(job_, output_, opt_.format.empty() ? "mp4" : opt_.format);
+  // In memory or to a sink, a write past the limit is refused, so the output
+  // never holds more; a file is checked after each packet.
+  if (opt_.limits.maxOutputBytes) out_->setMaxBytes(*opt_.limits.maxOutputBytes);
   const AVOutputFormat* of = out_->fmt->oformat;
   bool multi = files.size() > 1;
 
@@ -1318,6 +1332,7 @@ Result Engine::run() {
     encodeAudio(nullptr);
   }
   out_->writeTrailer();
+  checkOutputLimit();
   meter_->update(lastTime_, video_.frames, out_->bytesWritten(), true);
 
   double elapsed = (av_gettime_relative() - t0) / 1e6;

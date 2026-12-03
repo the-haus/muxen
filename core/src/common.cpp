@@ -340,11 +340,17 @@ struct OutputFile::Opaque {
   std::vector<uint8_t> mem;
   size_t pos = 0;
   int64_t written = 0;
+  int64_t maxBytes = -1;
+  bool overLimit = false;
 };
 
 static int writeMemory(void* o, const uint8_t* buf, int size) {
   auto* op = static_cast<OutputFile::Opaque*>(o);
   if (op->job->cancelled()) return AVERROR_EXIT;
+  if (op->maxBytes >= 0 && static_cast<int64_t>(op->pos) + size > op->maxBytes) {
+    op->overLimit = true;
+    return AVERROR(EFBIG);
+  }
   if (op->pos + size > op->mem.size()) {
     if (op->mem.capacity() < op->pos + size) op->mem.reserve(std::max(op->mem.capacity() * 2, op->pos + size));
     op->mem.resize(op->pos + size);
@@ -370,6 +376,10 @@ static int64_t seekMemory(void* o, int64_t offset, int whence) {
 static int writeSink(void* o, const uint8_t* buf, int size) {
   auto* op = static_cast<OutputFile::Opaque*>(o);
   if (op->job->cancelled()) return AVERROR_EXIT;
+  if (op->maxBytes >= 0 && op->written + size > op->maxBytes) {
+    op->overLimit = true;
+    return AVERROR(EFBIG);
+  }
   int r = op->sink->write(buf, size);
   if (r < 0) return op->job->cancelled() ? AVERROR_EXIT : AVERROR(EIO);
   op->written += size;
@@ -466,21 +476,32 @@ void OutputFile::writeHeader(AVDictionary** opts) {
   }
   JobScope scope(job);
   int ret = avformat_write_header(fmt, opts);
+  if (ret < 0 && overLimit()) throw Error(Code::Limit, "the output grew past limits.maxOutputBytes");
   check(job, ret, Code::InvalidArgument, "can't start the output");
 }
 
 void OutputFile::writeTrailer() {
   JobScope scope(job);
   int ret = av_write_trailer(fmt);
+  if (ret >= 0 && fmt->pb) {
+    // av_write_trailer() flushes, but a refused write only shows in pb->error.
+    avio_flush(fmt->pb);
+    if (fmt->pb->error < 0) ret = fmt->pb->error;
+  }
+  if (ret < 0 && overLimit()) throw Error(Code::Limit, "the output grew past limits.maxOutputBytes");
   check(job, ret, Code::Io, "can't finish the output");
-  if (fmt->pb) avio_flush(fmt->pb);
   if (memory_ && isMov(fmt->oformat)) relocateMoov(opaque_->mem);
 }
 
 int64_t OutputFile::bytesWritten() const {
   if (fileUrl_ && fmt && fmt->pb) return std::max(avio_size(fmt->pb), avio_tell(fmt->pb));
+  // In memory, the size of the output (a muxer rewriting its header counts once).
+  if (memory_) return static_cast<int64_t>(opaque_->mem.size());
   return opaque_->written;
 }
+
+void OutputFile::setMaxBytes(int64_t bytes) { opaque_->maxBytes = bytes; }
+bool OutputFile::overLimit() const { return opaque_->overLimit; }
 
 std::vector<uint8_t> OutputFile::take() { return std::move(opaque_->mem); }
 
@@ -584,7 +605,7 @@ bool relocateMoov(std::vector<uint8_t>& mp4) {
 // ---------------------------------------------------------------------------
 // Decoders, encoders
 
-CodecPtr openDecoder(Job& job, AVStream* st, bool allowHardware) {
+CodecPtr openDecoder(Job& job, AVStream* st, bool allowHardware, int64_t maxPixels) {
   (void)allowHardware;
   const AVCodec* dec = avcodec_find_decoder(st->codecpar->codec_id);
   if (st->codecpar->codec_id == AV_CODEC_ID_AV1) {
@@ -598,6 +619,7 @@ CodecPtr openDecoder(Job& job, AVStream* st, bool allowHardware) {
   if (!ctx) throw Error(Code::Internal, "out of memory");
   check(job, avcodec_parameters_to_context(ctx.get(), st->codecpar), Code::Internal, "decoder parameters");
   ctx->pkt_timebase = st->time_base;
+  if (maxPixels > 0) ctx->max_pixels = maxPixels;
   ctx->thread_count = job.threads;
   ctx->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
   if (st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) ctx->framerate = av_guess_frame_rate(nullptr, st, nullptr);

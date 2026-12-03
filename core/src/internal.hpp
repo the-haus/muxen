@@ -216,6 +216,10 @@ class OutputFile {
   void writeHeader(AVDictionary** opts);
   void writeTrailer();
   int64_t bytesWritten() const;
+  /// Refuse to write past `bytes` (in memory or to a sink); < 0 = no limit.
+  void setMaxBytes(int64_t bytes);
+  /// Whether a write was refused by setMaxBytes.
+  bool overLimit() const;
   /// The bytes, for an in-memory output (after writeTrailer).
   std::vector<uint8_t> take();
   std::string formatName() const;
@@ -238,7 +242,8 @@ bool relocateMoov(std::vector<uint8_t>& mp4);
 // Decoding
 
 /// Opens a decoder for `st` with the job's thread count.
-CodecPtr openDecoder(Job& job, AVStream* st, bool allowHardware = false);
+/// maxPixels > 0 makes the decoder refuse larger pictures before allocating them.
+CodecPtr openDecoder(Job& job, AVStream* st, bool allowHardware = false, int64_t maxPixels = 0);
 
 /// Reports progress at most every job.progressInterval seconds.
 class ProgressMeter {

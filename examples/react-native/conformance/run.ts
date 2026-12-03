@@ -31,7 +31,7 @@ async function serverUp(api: Api): Promise<boolean> {
 export async function runConformance(api: Api, onResult: (r: TestResult) => void): Promise<TestResult[]> {
   const files = await loadFixtures();
   const http = await serverUp(api);
-  console.log(`[ffb] http tests ${http ? "on" : "off (start scripts/fixture-server.mjs)"}`);
+  console.log(`[muxen] http tests ${http ? "on" : "off (start scripts/fixture-server.mjs)"}`);
   const tests: Array<{ name: string; fn: () => unknown; timeout: number }> = [];
   const path: string[] = [];
   conformance(api, {

@@ -335,14 +335,13 @@ $("pg-run-probe").addEventListener("click", () => void guarded(runProbe));
 $("pg-run-thumb").addEventListener("click", () => void guarded(runThumbnail));
 $("pg-run-wave").addEventListener("click", () => void guarded(runWaveform));
 $("pg-run-transcode").addEventListener("click", () => void guarded(runTranscode));
-$("pg-run-all").addEventListener("click", () =>
-  void guarded(async () => {
-    await runProbe();
-    await runThumbnail();
-    if (info?.audio) await runWaveform();
-    await runTranscode();
-  }),
-);
+async function runAll() {
+  await runProbe();
+  await runThumbnail();
+  if (info?.audio) await runWaveform();
+  await runTranscode();
+}
+$("pg-run-all").addEventListener("click", () => void guarded(runAll));
 $("pg-cancel").addEventListener("click", () => job?.abort());
 $<HTMLInputElement>("pg-quality").addEventListener("input", (e) => {
   $("pg-quality-v").textContent = (e.target as HTMLInputElement).value;
@@ -350,4 +349,10 @@ $<HTMLInputElement>("pg-quality").addEventListener("input", (e) => {
 addEventListener("pagehide", () => { for (const u of urls) URL.revokeObjectURL(u); });
 
 setBusy(false);
-void start();
+// ?run: loads the sample and runs every step, for a link that shows it working.
+void start().then(async () => {
+  if (!params.has("run")) return;
+  await guarded(useSample);
+  await guarded(runAll);
+  $("pg-card-transcode").scrollIntoView({ block: "center" });
+});

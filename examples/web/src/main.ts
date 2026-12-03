@@ -12,6 +12,7 @@ const timed = async <T>(label: string, p: Promise<T>) => {
 preload().then(async () => {
   const caps = await capabilities();
   $("env").textContent = `FFmpeg ${caps.ffmpeg} · ${crossOriginIsolated ? "threads on" : "single-threaded"} · ${caps.license}`;
+  if (params.has("run")) $("sample").click();
 });
 
 async function run(file: File) {
@@ -43,6 +44,17 @@ async function run(file: File) {
     log(`error: ${(e as Error).message}`);
     document.body.dataset.error = (e as Error).message;
   }
+  void report();
+}
+
+// ?run: runs the sample on load; ?report: then POSTs what happened to /__report
+// (for browsers no test driver reaches, such as Safari on an iOS simulator or phone).
+const params = new URLSearchParams(location.search);
+async function report() {
+  if (!params.has("report")) return;
+  const body = { env: $("env").textContent, ua: navigator.userAgent, isolated: crossOriginIsolated,
+    done: !!document.body.dataset.done, error: document.body.dataset.error ?? null, log: $("log").textContent };
+  await fetch("/__report", { method: "POST", body: JSON.stringify(body) }).catch(() => {});
 }
 
 $("file").addEventListener("change", (e) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) void run(f); });

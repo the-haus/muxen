@@ -58,6 +58,12 @@ export interface WasmConfig {
   maxWorkers?: number;
   /** Threads per job in the threaded build. Default: cores, at most 8. */
   threadsPerJob?: number;
+  /**
+   * Encode H.264 with the browser's WebCodecs `VideoEncoder` when a transcode
+   * asks for hardware (`video.hardware: "prefer"` or `"require"`). Default
+   * true; false always uses the WebAssembly encoder.
+   */
+  webCodecs?: boolean;
 }
 
 const config: Required<Pick<WasmConfig, "maxWorkers">> & WasmConfig = { maxWorkers: 2 };
@@ -393,6 +399,21 @@ function workerJob(job: NativeJob): WorkerJob {
   };
 }
 
+/**
+ * WebCodecs encodes a transcode's H.264 when asked for hardware: video.hardware
+ * "prefer" (falls back to the WebAssembly encoder) or "require" (fails instead).
+ * Left out, the WebAssembly encoder runs, the same in every browser.
+ */
+function webCodecs(task: string, options: string): { webcodecs?: "prefer" | "require" } {
+  if (task !== "transcode" || config.webCodecs === false) return {};
+  try {
+    const hw = (JSON.parse(options) as { video?: { hardware?: unknown } } | null)?.video?.hardware;
+    return hw === "prefer" || hw === "require" ? { webcodecs: hw } : {};
+  } catch {
+    return {};
+  }
+}
+
 const engine: Engine = {
   name: "wasm",
 
@@ -455,7 +476,7 @@ const engine: Engine = {
     try {
       const transfer = winputs.flatMap((i) => (i.kind === "bytes" ? [i.data.buffer as ArrayBuffer] : []));
       const done = await host.request(
-        { t: "run", id, task, inputs: winputs, output: wout, options, job: workerJob(job) },
+        { t: "run", id, task, inputs: winputs, output: wout, options, job: { ...workerJob(job), ...webCodecs(task, options) } },
         {
           ...(job.onProgress ? { onProgress: job.onProgress } : {}),
           ...(job.onLog ? { onLog: (l: string, m: string) => job.onLog!(l as any, m) } : {}),

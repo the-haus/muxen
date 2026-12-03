@@ -24,6 +24,12 @@ type Module = {
   _ffb_reader_open(kind: number, input: number, options: number, job: number): number;
   _ffb_reader_next(id: number): void;
   _ffb_reader_close(id: number): void;
+  _ffb_session_open(inputs: number, output: number, options: number, job: number): number;
+  _ffb_session_next(id: number): void;
+  _ffb_session_packet(id: number, data: number, size: number, timestamp: number, keyframe: number, config: number, configSize: number): void;
+  _ffb_session_finish(id: number, encoder: number, hardware: number): void;
+  _ffb_session_close(id: number): void;
+  _ffb_malloc(n: number): number;
   _ffb_capabilities(): number;
   _ffb_version(): number;
   /** Absent from modules built before it (a CDN copy of an older build). */
@@ -165,6 +171,197 @@ async function nativeOutput(o: WorkerOutput | null, jobId: number): Promise<{ js
   const id = nextIoId++;
   sinks.set(id, sink);
   return { json: { kind: "sink", id, seekable: sink.seekable, ...format }, sink, id };
+}
+
+// ---------------------------------------------------------------------------
+// WebCodecs: the core's frames encoded by the browser's VideoEncoder (H.264,
+// hardware where there is one), the packets muxed back by the core.
+
+/** What the core wants the encoder to make (Engine::externalConfig). */
+interface EncoderConfig {
+  codec: "h264";
+  width: number;
+  height: number;
+  frameRate: number;
+  bitrate: number;
+  keyframeInterval: number;
+  gop: number;
+  profile: string;
+  preset: string;
+  hardware: string;
+  colour: { primaries?: string; transfer?: string; matrix?: string; fullRange: boolean };
+}
+
+function hasWebCodecs(): boolean {
+  return typeof globalThis.VideoEncoder === "function" && typeof globalThis.VideoFrame === "function";
+}
+
+// H.264 levels: [level_idc, max macroblocks per frame, per second, max kbit/s (Main)].
+const AVC_LEVELS: Array<[number, number, number, number]> = [
+  [30, 1620, 40500, 10000], [31, 3600, 108000, 14000], [32, 5120, 216000, 20000], [40, 8192, 245760, 20000],
+  [41, 8192, 245760, 50000], [42, 8704, 522240, 50000], [50, 22080, 589824, 135000], [51, 36864, 983040, 240000],
+  [52, 36864, 2073600, 240000], [60, 139264, 4177920, 240000], [61, 139264, 8355840, 480000], [62, 139264, 16711680, 800000],
+];
+
+/** The avc1 codec string for a profile, at the lowest level that holds the stream. */
+export function avcCodecString(profile: string, width: number, height: number, fps: number, bitrate: number): string {
+  const mbs = Math.ceil(width / 16) * Math.ceil(height / 16);
+  const kbps = (bitrate / 1000) / (profile === "high" ? 1.25 : 1);
+  const side = Math.max(Math.ceil(width / 16), Math.ceil(height / 16));
+  const level = AVC_LEVELS.find(([, fs, mbps, br]) => mbs <= fs && mbs * fps <= mbps && kbps <= br && side * side <= fs * 8)?.[0] ?? 62;
+  const [idc, constraints] = profile === "baseline" ? [0x42, 0xe0] : profile === "main" ? [0x4d, 0x40] : [0x64, 0x00];
+  const hex = (n: number) => n.toString(16).padStart(2, "0");
+  return `avc1.${hex(idc)}${hex(constraints)}${hex(level)}`;
+}
+
+/** A configuration the browser can encode, hardware first; null if none. */
+async function encoderConfig(cfg: EncoderConfig, mode: "prefer" | "require"): Promise<{ config: VideoEncoderConfig; hardware: boolean } | null> {
+  const profiles = cfg.profile ? [cfg.profile] : ["high", "main", "baseline"];
+  const accels: HardwareAcceleration[] = mode === "require" ? ["prefer-hardware"] : ["prefer-hardware", "no-preference"];
+  for (const accel of accels) {
+    for (const profile of profiles) {
+      const config: VideoEncoderConfig = {
+        codec: avcCodecString(profile, cfg.width, cfg.height, cfg.frameRate, cfg.bitrate),
+        width: cfg.width,
+        height: cfg.height,
+        bitrate: cfg.bitrate,
+        framerate: cfg.frameRate,
+        bitrateMode: "variable",
+        latencyMode: "quality",  // "realtime" may drop frames
+        hardwareAcceleration: accel,
+        avc: { format: "avc" },
+      };
+      try {
+        const r = await VideoEncoder.isConfigSupported(config);
+        if (r.supported) return { config, hardware: accel === "prefer-hardware" };
+      } catch {
+        // A codec string or option this browser doesn't know.
+      }
+    }
+  }
+  return null;
+}
+
+type Outcome = { ok: boolean; json: string; data?: Uint8Array; code: string };
+
+/**
+ * A transcode whose video WebCodecs encodes. Null when it can't (no such
+ * encoder here): the caller runs the job again with the WebAssembly encoder.
+ */
+async function transcodeWithWebCodecs(
+  m: Extract<ToWorker, { t: "run" }>,
+  inputs: object[],
+  out: Awaited<ReturnType<typeof nativeOutput>>,
+): Promise<Outcome | null> {
+  const M = mod!;
+  starting = m.id;
+  const sid = withStrings([JSON.stringify(inputs), JSON.stringify(out.json), m.options, jobJson(m.job)], (i, o, opt, j) =>
+    M._ffb_session_open(i!, o!, opt!, j!),
+  );
+  starting = undefined;
+  jobOf.set(sid, m.id);
+  nativeOf.set(m.id, sid);
+  let encoder: VideoEncoder | undefined;
+  const call = async (fn: () => void) => {
+    fn();
+    const [ok, json, data, code] = await await_(sid);
+    if (!ok) throw Object.assign(new Error(json), { code });
+    return { json, data };
+  };
+  try {
+    const cfg = JSON.parse((await call(() => {})).json) as EncoderConfig | null;
+    let chosen: Awaited<ReturnType<typeof encoderConfig>> = null;
+    if (cfg) {
+      chosen = await encoderConfig(cfg, m.job.webcodecs!);
+      if (!chosen) {
+        if (m.job.webcodecs === "require")
+          return { ok: false, code: "UNSUPPORTED", json: `this browser has no hardware H.264 encoder for ${cfg.width}×${cfg.height} at ${cfg.frameRate} fps (WebCodecs)` };
+        log(m, "info", `[muxen] WebCodecs can't encode ${cfg.width}×${cfg.height} H.264 here: the WebAssembly encoder does`);
+        return null;
+      }
+      let failure: Error | undefined;
+      let first = true;
+      let wake: (() => void) | undefined;
+      const enc = new VideoEncoder({
+        output(chunk, meta) {
+          if (failure) return;
+          const bytes = new Uint8Array(chunk.byteLength);
+          chunk.copyTo(bytes);
+          const p = M._ffb_malloc(bytes.length);
+          heap().set(bytes, p);
+          let cp = 0, cl = 0;
+          const desc = first ? meta?.decoderConfig?.description : undefined;
+          if (desc) {
+            const d = desc instanceof ArrayBuffer || (typeof SharedArrayBuffer !== "undefined" && desc instanceof SharedArrayBuffer)
+              ? new Uint8Array(desc) : new Uint8Array((desc as ArrayBufferView).buffer, (desc as ArrayBufferView).byteOffset, (desc as ArrayBufferView).byteLength);
+            cl = d.length;
+            cp = M._ffb_malloc(cl);
+            heap().set(d, cp);
+          }
+          first = false;
+          M._ffb_session_packet(sid, p, bytes.length, chunk.timestamp, chunk.type === "key" ? 1 : 0, cp, cl);
+        },
+        error(e: Error) {
+          failure ??= e;
+          wake?.();
+        },
+      });
+      encoder = enc;
+      enc.configure(chosen.config);
+      const roomy = () => enc.encodeQueueSize <= 2 || failure || enc.state !== "configured";
+      // Waits for the encoder to take a frame: its dequeue event, or a short poll where there is none.
+      const room = () => new Promise<void>((resolve) => {
+        const done = () => { clearTimeout(timer); enc.removeEventListener?.("dequeue", done); wake = undefined; resolve(); };
+        const timer = setTimeout(done, 4);
+        wake = done;
+        enc.addEventListener?.("dequeue", done);
+      });
+      const colorSpace: VideoColorSpaceInit = {
+        ...(cfg.colour.primaries ? { primaries: cfg.colour.primaries as VideoColorPrimaries } : {}),
+        ...(cfg.colour.transfer ? { transfer: cfg.colour.transfer as VideoTransferCharacteristics } : {}),
+        ...(cfg.colour.matrix ? { matrix: cfg.colour.matrix as VideoMatrixCoefficients } : {}),
+        fullRange: cfg.colour.fullRange,
+      };
+      while (true) {
+        const { json, data } = await call(() => M._ffb_session_next(sid));
+        if (failure) throw failure;
+        if (json === "null") break;
+        const f = JSON.parse(json) as { timestamp: number; duration: number; keyframe: boolean; width: number; height: number };
+        const frame = new VideoFrame(data as Uint8Array<ArrayBuffer>, {
+          format: "I420", codedWidth: f.width, codedHeight: f.height, timestamp: f.timestamp, duration: f.duration, colorSpace,
+        });
+        try {
+          enc.encode(frame, { keyFrame: f.keyframe });
+        } finally {
+          frame.close();  // the encoder holds its own reference
+        }
+        while (!roomy()) await room();
+        if (failure) throw failure;
+      }
+      await enc.flush();
+      if (failure) throw failure;
+      enc.close();
+      encoder = undefined;
+    } else {
+      // The video (if any) isn't H.264 for WebCodecs: the core encodes it, in one step.
+      await call(() => M._ffb_session_next(sid));
+    }
+    const name = str(cfg ? "webcodecs" : "");
+    const r = await call(() => M._ffb_session_finish(sid, name, chosen?.hardware ? 1 : 0)).finally(() => M._ffb_free(name));
+    return { ok: true, json: r.json, ...(r.data ? { data: r.data } : {}), code: "" };
+  } catch (e) {
+    const err = e as Error & { code?: string };
+    return { ok: false, json: err.message, code: err.code ?? (err.name === "AbortError" ? "ABORTED" : "INTERNAL") };
+  } finally {
+    try { encoder?.close(); } catch { /* closed already */ }
+    jobOf.delete(sid);
+    nativeOf.delete(m.id);
+    M._ffb_session_close(sid);
+  }
+}
+
+function log(m: Extract<ToWorker, { t: "run" }>, level: string, message: string) {
+  if (m.job.log) post({ t: "log", id: m.id, level, message });
 }
 
 // ---------------------------------------------------------------------------
@@ -322,6 +519,25 @@ async function handle(m: ToWorker) {
         out = await nativeOutput(m.output, m.id);
         const kinds = ["probe", "transcode", "thumbnail", "waveform"];
         if (!kinds.includes(m.task)) throw new Error(`unknown task ${m.task}`);
+        if (m.task === "transcode" && m.job.webcodecs && hasWebCodecs()) {
+          const r = await transcodeWithWebCodecs(m, inputs, out!);
+          if (r) {
+            out!.sink?.finish?.();
+            if (r.ok) post({ t: "done", id: m.id, json: r.json, ...(r.data ? { data: r.data } : {}) }, r.data ? [r.data.buffer] : []);
+            else post({ t: "error", id: m.id, code: r.code, message: r.json });
+            return;
+          }
+          // WebCodecs can't make it: the WebAssembly encoder, from the start.
+          out!.sink?.finish?.();
+          if (out!.id) sinks.delete(out!.id);
+          for (const id of ioIds.splice(0)) sources.delete(id);
+          inputs.splice(0, inputs.length, ...m.inputs.map((i) => {
+            const n = nativeInput(i) as { id?: number };
+            if (n.id) ioIds.push(n.id);
+            return n;
+          }));
+          out = await nativeOutput(m.output, m.id);
+        }
         starting = m.id;
         const nativeId = withStrings([m.task, JSON.stringify(inputs), JSON.stringify(out.json), m.options, jobJson(m.job)], (k, i, o, opt, j) =>
           mod!._ffb_start(k!, i!, o!, opt!, j!),

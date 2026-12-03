@@ -12,9 +12,8 @@ namespace ffb {
 
 Result waveform(Job& job, const Input& input, const std::string& options) {
   json o = parseOptions(options);
-  int buckets = opt<int>(o, "buckets", 512);
-  if (buckets < 1 || buckets > 1000000) throw Error(Code::InvalidArgument, "buckets must be between 1 and 1000000");
-  std::string channelOpt = o.contains("channel") && o["channel"].is_number() ? std::to_string(o["channel"].get<int>()) : opt<std::string>(o, "channel", "mix");
+  int buckets = optInt(o, "buckets", 1, 1000000).value_or(512);
+  std::string channelOpt = o.contains("channel") && o["channel"].is_number() ? std::to_string(opt<int>(o, "channel", 0)) : opt<std::string>(o, "channel", "mix");
   auto startOpt = optTime(o, "start");
   auto endOpt = optTime(o, "end");
   checkRange(startOpt, endOpt);
@@ -32,7 +31,9 @@ Result waveform(Job& job, const Input& input, const std::string& options) {
   double from = startOpt.value_or(0);
   double to = endOpt.value_or(duration > 0 ? duration : 0);
   double span = to > from ? to - from : 0;
-  int rate = dec->sample_rate > 0 ? dec->sample_rate : 48000;
+  if (dec->sample_rate <= 0 || dec->ch_layout.nb_channels <= 0 || dec->sample_fmt == AV_SAMPLE_FMT_NONE)
+    throw Error(Code::InvalidInput, "the audio has no sample rate, channels or sample format");
+  int rate = dec->sample_rate;
   // Fine bins: at least 4 per bucket, at least 200 a second.
   double binsPerSecond = std::max(200.0, span > 0 ? buckets * 4.0 / span : 200.0);
   int64_t samplesPerBin = std::max<int64_t>(1, static_cast<int64_t>(rate / binsPerSecond));
@@ -53,7 +54,7 @@ Result waveform(Job& job, const Input& input, const std::string& options) {
     chain.push_back("aformat=sample_fmts=flt");
   }
   if (startOpt && *startOpt > 0) {
-    int64_t ts = static_cast<int64_t>((base + *startOpt) * AV_TIME_BASE);
+    int64_t ts = secondsToAv(base + *startOpt);
     avformat_seek_file(in.fmt, -1, INT64_MIN, ts, ts, 0);
   }
   Graph g = buildGraph(job, "abuffer", audioSourceArgs(dec.get(), st->time_base), "abuffersink", joinFilters(chain));
@@ -61,7 +62,9 @@ Result waveform(Job& job, const Input& input, const std::string& options) {
   std::vector<float> peak;
   std::vector<double> sumsq;
   std::vector<int64_t> counts;
-  peak.reserve(span > 0 ? static_cast<size_t>(span * binsPerSecond) + 16 : 4096);
+  // A guess: `end` may lie far past the input's real end.
+  double expected = std::min(span > 0 ? span : 0.0, duration > 0 ? duration : 3600.0);
+  peak.reserve(std::min<size_t>(static_cast<size_t>(expected * binsPerSecond) + 16, 1 << 22));
   float curPeak = 0;
   double curSq = 0;
   int64_t curN = 0;
@@ -117,6 +120,8 @@ Result waveform(Job& job, const Input& input, const std::string& options) {
       break;
     }
   }
+  // A cancelled read ends the loop like the end of the file.
+  job.throwIfCancelled();
   if (curN > 0) { peak.push_back(curPeak); sumsq.push_back(curSq); counts.push_back(curN); }
 
   // Fold the fine bins into `buckets`.
@@ -143,7 +148,7 @@ Result waveform(Job& job, const Input& input, const std::string& options) {
   r["duration"] = static_cast<double>(total) / rate;
   r["sampleRate"] = rate;
   r["channels"] = channels;
-  return {r.dump(), std::move(bytes)};
+  return {dumpJson(r), std::move(bytes)};
 }
 
 }  // namespace ffb

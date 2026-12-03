@@ -98,3 +98,22 @@ if(FFB_TOOLS AND NOT EMSCRIPTEN)
   add_executable(ffb tools/ffb.cpp)
   target_link_libraries(ffb PRIVATE ffb_core)
 endif()
+
+# A mutation fuzzer (core/tools/fuzz.cpp): configure with -DFFB_FUZZ=ON and
+# sanitizer flags (-fsanitize=address,undefined).
+option(FFB_FUZZ "Build the ffb-fuzz mutation fuzzer" OFF)
+if(FFB_FUZZ AND NOT EMSCRIPTEN)
+  add_executable(ffb-fuzz tools/fuzz.cpp)
+  target_link_libraries(ffb-fuzz PRIVATE ffb_core)
+  # Weak: without a sanitizer (a leaks run) the death callback is absent.
+  if(APPLE)
+    target_link_options(ffb-fuzz PRIVATE "LINKER:-U,___sanitizer_set_death_callback")
+  endif()
+endif()
+
+# Hardening tests (core/test/hostile.cpp), run by core/test/run.sh.
+option(FFB_TESTS "Build the ffb-test hardening tests" OFF)
+if(FFB_TESTS AND NOT EMSCRIPTEN)
+  add_executable(ffb-test test/hostile.cpp)
+  target_link_libraries(ffb-test PRIVATE ffb_core)
+endif()

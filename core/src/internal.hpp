@@ -3,8 +3,12 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
+#include <optional>
+#include <type_traits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -93,21 +97,114 @@ void ensureInit();
 
 json parseOptions(const std::string& text);
 
+/// A result as JSON text. Strings from the file (tags, titles) may be any
+/// bytes: invalid UTF-8 becomes U+FFFD instead of throwing.
+inline std::string dumpJson(const json& j) { return j.dump(-1, ' ', false, json::error_handler_t::replace); }
+
 /// A time in seconds: a number, or a string "1:02.5" / "62.5" / "1500ms".
 std::optional<double> optTime(const json& o, const char* key);
 double parseTime(const json& v, const char* key);
 /// start ≥ 0 and end > start: anything else keeps nothing.
 void checkRange(const std::optional<double>& start, const std::optional<double>& end);
 
+/// One option's value as T. A number for an integer option must fit T (a
+/// fraction is truncated): 1e20 for an int is an error, not undefined
+/// behaviour. Wrong types are InvalidArgument errors, never json exceptions.
 template <typename T>
-T opt(const json& o, const char* key, T fallback) {
-  auto it = o.find(key);
-  if (it == o.end() || it->is_null()) return fallback;
+T optValue(const json& v, const char* key) {
   try {
-    return it->get<T>();
-  } catch (const std::exception&) {
+    if constexpr (std::is_integral_v<T> && !std::is_same_v<T, bool>) {
+      if (!v.is_number()) throw Error(Code::InvalidArgument, std::string("option '") + key + "' must be a number");
+      double d = v.is_number_float() ? v.get<double>() : v.is_number_unsigned() ? static_cast<double>(v.get<uint64_t>()) : static_cast<double>(v.get<int64_t>());
+      // max() + 1 as a double is exact for 32 bits and rounds to 2^63 for 64.
+      constexpr double lo = static_cast<double>(std::numeric_limits<T>::min());
+      constexpr double hi = static_cast<double>(std::numeric_limits<T>::max()) + 1.0;
+      if (!(d >= lo && d < hi))
+        throw Error(Code::InvalidArgument, std::string("option '") + key + "' is out of range");
+      return static_cast<T>(d);
+    } else if constexpr (std::is_floating_point_v<T>) {
+      if (!v.is_number()) throw Error(Code::InvalidArgument, std::string("option '") + key + "' must be a number");
+      T d = v.get<T>();
+      if (!std::isfinite(d)) throw Error(Code::InvalidArgument, std::string("option '") + key + "' must be finite");
+      return d;
+    } else {
+      return v.get<T>();
+    }
+  } catch (const json::exception&) {
     throw Error(Code::InvalidArgument, std::string("option '") + key + "' has the wrong type");
   }
+}
+
+template <typename T>
+T opt(const json& o, const char* key, T fallback) {
+  if (!o.is_object()) return fallback;
+  auto it = o.find(key);
+  if (it == o.end() || it->is_null()) return fallback;
+  return optValue<T>(*it, key);
+}
+
+template <typename T>
+std::optional<T> optional(const json& o, const char* key) {
+  if (!o.is_object()) return std::nullopt;
+  auto it = o.find(key);
+  if (it == o.end() || it->is_null()) return std::nullopt;
+  return optValue<T>(*it, key);
+}
+
+/// An integer option that must lie in [lo, hi] when given.
+std::optional<int> optInt(const json& o, const char* key, int lo, int hi);
+/// A number option that must lie in [lo, hi] when given.
+std::optional<double> optNumber(const json& o, const char* key, double lo, double hi);
+
+/// The largest width or height a task makes (FFmpeg's own limit is 16384
+/// for most encoders; scaling beyond it only allocates).
+constexpr int kMaxDimension = 16384;
+
+/// A coded width stretched by the sample aspect ratio, kept in [1, 2^20]
+/// whatever ratio the file claims.
+inline int displayWidth(int w, AVRational sar) {
+  if (sar.num <= 0 || sar.den <= 0 || sar.num == sar.den) return w;
+  return static_cast<int>(std::clamp(std::round(w * av_q2d(sar)), 1.0, 1048576.0));
+}
+
+/// A colour enum as FFmpeg stored it: decoders copy bitstream values (an AV1
+/// matrix_coefficients of 255) that no enumerator names, and loading such a
+/// value through the enum type is undefined behaviour. Read the bits as an
+/// int; anything FFmpeg can't name becomes UNSPECIFIED.
+template <typename E>
+int enumBits(const E& e) {
+  static_assert(sizeof(E) == sizeof(int), "an int-sized enum");
+  int v;
+  std::memcpy(&v, &e, sizeof v);
+  return v;
+}
+inline AVColorSpace safeColorSpace(const AVColorSpace& e) {
+  int v = enumBits(e);
+  return v >= 0 && v < AVCOL_SPC_NB && av_color_space_name(static_cast<AVColorSpace>(v)) ? static_cast<AVColorSpace>(v) : AVCOL_SPC_UNSPECIFIED;
+}
+inline AVColorRange safeColorRange(const AVColorRange& e) {
+  int v = enumBits(e);
+  return v >= 0 && v < AVCOL_RANGE_NB ? static_cast<AVColorRange>(v) : AVCOL_RANGE_UNSPECIFIED;
+}
+inline AVColorPrimaries safeColorPrimaries(const AVColorPrimaries& e) {
+  int v = enumBits(e);
+  return v >= 0 && v < AVCOL_PRI_NB && av_color_primaries_name(static_cast<AVColorPrimaries>(v)) ? static_cast<AVColorPrimaries>(v) : AVCOL_PRI_UNSPECIFIED;
+}
+inline AVColorTransferCharacteristic safeColorTrc(const AVColorTransferCharacteristic& e) {
+  int v = enumBits(e);
+  return v >= 0 && v < AVCOL_TRC_NB && av_color_transfer_name(static_cast<AVColorTransferCharacteristic>(v))
+             ? static_cast<AVColorTransferCharacteristic>(v) : AVCOL_TRC_UNSPECIFIED;
+}
+
+/// Seconds → AV_TIME_BASE units, saturating instead of overflowing.
+inline int64_t secondsToAv(double s) {
+  double us = s * AV_TIME_BASE;
+  if (!(us == us)) return 0;
+  // ±2^60 µs (36 000 years): sums of a few such values still fit int64.
+  constexpr double kMax = 1152921504606846976.0;
+  if (us >= kMax) return static_cast<int64_t>(kMax);
+  if (us <= -kMax) return -static_cast<int64_t>(kMax);
+  return static_cast<int64_t>(us);
 }
 
 // ---------------------------------------------------------------------------
@@ -130,6 +227,7 @@ class InputFile {
   struct Opaque;
 
  private:
+  void release();
   AVIOContext* avio_ = nullptr;
   std::shared_ptr<ByteSource> source_;
   std::unique_ptr<Opaque> opaque_;
@@ -150,6 +248,10 @@ class OutputFile {
   void writeHeader(AVDictionary** opts);
   void writeTrailer();
   int64_t bytesWritten() const;
+  /// Refuse to write past `bytes` (in memory or to a sink); < 0 = no limit.
+  void setMaxBytes(int64_t bytes);
+  /// Whether a write was refused by setMaxBytes.
+  bool overLimit() const;
   /// The bytes, for an in-memory output (after writeTrailer).
   std::vector<uint8_t> take();
   std::string formatName() const;
@@ -172,7 +274,8 @@ bool relocateMoov(std::vector<uint8_t>& mp4);
 // Decoding
 
 /// Opens a decoder for `st` with the job's thread count.
-CodecPtr openDecoder(Job& job, AVStream* st, bool allowHardware = false);
+/// maxPixels > 0 makes the decoder refuse larger pictures before allocating them.
+CodecPtr openDecoder(Job& job, AVStream* st, bool allowHardware = false, int64_t maxPixels = 0);
 
 /// Reports progress at most every job.progressInterval seconds.
 class ProgressMeter {

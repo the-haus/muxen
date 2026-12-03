@@ -35,8 +35,9 @@ static const char* mediaType(AVMediaType t) {
 static json hdrKind(const AVCodecParameters* p) {
   for (int i = 0; i < p->nb_coded_side_data; i++)
     if (p->coded_side_data[i].type == AV_PKT_DATA_DOVI_CONF) return "dolby-vision";
-  if (p->color_trc == AVCOL_TRC_SMPTE2084) return "hdr10";
-  if (p->color_trc == AVCOL_TRC_ARIB_STD_B67) return "hlg";
+  AVColorTransferCharacteristic trc = safeColorTrc(p->color_trc);
+  if (trc == AVCOL_TRC_SMPTE2084) return "hdr10";
+  if (trc == AVCOL_TRC_ARIB_STD_B67) return "hlg";
   return nullptr;
 }
 
@@ -75,7 +76,7 @@ static json describeStream(const AVFormatContext* fmt, const AVStream* st) {
     int rot = InputFile::rotation(st);
     AVRational sar = av_guess_sample_aspect_ratio(const_cast<AVFormatContext*>(fmt), const_cast<AVStream*>(st), nullptr);
     if (sar.num <= 0 || sar.den <= 0) sar = {1, 1};
-    int dw = static_cast<int>(std::lround(p->width * av_q2d(sar)));
+    int dw = p->width > 0 ? displayWidth(p->width, sar) : p->width;
     int dh = p->height;
     if (rot == 90 || rot == 270) std::swap(dw, dh);
     AVRational dar{0, 1};
@@ -96,17 +97,22 @@ static json describeStream(const AVFormatContext* fmt, const AVStream* st) {
     s["averageFrameRate"] = st->avg_frame_rate.num > 0 && st->avg_frame_rate.den > 0 ? num(av_q2d(st->avg_frame_rate)) : json(nullptr);
     s["variableFrameRate"] = st->avg_frame_rate.num > 0 && st->r_frame_rate.num > 0 &&
                              std::fabs(av_q2d(st->avg_frame_rate) - av_q2d(st->r_frame_rate)) > 0.01;
-    const char* cs = av_color_space_name(p->color_space);
-    const char* cp = av_color_primaries_name(p->color_primaries);
-    const char* ct = av_color_transfer_name(p->color_trc);
-    const char* cr = av_color_range_name(p->color_range);
-    s["colorSpace"] = cs && p->color_space != AVCOL_SPC_UNSPECIFIED ? json(cs) : json(nullptr);
-    s["colorPrimaries"] = cp && p->color_primaries != AVCOL_PRI_UNSPECIFIED ? json(cp) : json(nullptr);
-    s["colorTransfer"] = ct && p->color_trc != AVCOL_TRC_UNSPECIFIED ? json(ct) : json(nullptr);
-    s["colorRange"] = cr && p->color_range != AVCOL_RANGE_UNSPECIFIED ? json(cr) : json(nullptr);
+    AVColorSpace space = safeColorSpace(p->color_space);
+    AVColorPrimaries prim = safeColorPrimaries(p->color_primaries);
+    AVColorTransferCharacteristic trc = safeColorTrc(p->color_trc);
+    AVColorRange range = safeColorRange(p->color_range);
+    const char* cs = av_color_space_name(space);
+    const char* cp = av_color_primaries_name(prim);
+    const char* ct = av_color_transfer_name(trc);
+    const char* cr = av_color_range_name(range);
+    s["colorSpace"] = cs && space != AVCOL_SPC_UNSPECIFIED ? json(cs) : json(nullptr);
+    s["colorPrimaries"] = cp && prim != AVCOL_PRI_UNSPECIFIED ? json(cp) : json(nullptr);
+    s["colorTransfer"] = ct && trc != AVCOL_TRC_UNSPECIFIED ? json(ct) : json(nullptr);
+    s["colorRange"] = cr && range != AVCOL_RANGE_UNSPECIFIED ? json(cr) : json(nullptr);
     s["hdr"] = hdrKind(p);
     static const char* fields[] = {"unknown", "progressive", "tt", "bb", "tb", "bt"};
-    s["fieldOrder"] = p->field_order >= 0 && p->field_order <= 5 && p->field_order != AV_FIELD_UNKNOWN ? json(fields[p->field_order]) : json(nullptr);
+    int fo = enumBits(p->field_order);
+    s["fieldOrder"] = fo > AV_FIELD_UNKNOWN && fo <= 5 ? json(fields[fo]) : json(nullptr);
   } else if (p->codec_type == AVMEDIA_TYPE_AUDIO) {
     s["sampleRate"] = p->sample_rate;
     s["channels"] = p->ch_layout.nb_channels;
@@ -170,7 +176,8 @@ Result probe(Job& job, const Input& input, const std::string& options) {
   r["streams"] = std::move(streams);
   r["chapters"] = std::move(chapters);
   (void)o;
-  return {r.dump(), {}};
+  job.throwIfCancelled();
+  return {dumpJson(r), {}};
 }
 
 }  // namespace ffb

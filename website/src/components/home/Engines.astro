@@ -1,0 +1,240 @@
+---
+// "One API, three engines": the import on top, the three engines it resolves to.
+import Icon from "../ui/Icon.astro";
+import { href } from "../../lib/site.mjs";
+
+const ENGINES = [
+  {
+    icon: "node", name: "Node.js 20+", pkg: "@muxen/node", start: "start/node/",
+    text: "A native addon (Node-API), a thread per job, VideoToolbox on macOS.",
+    tags: ["Node-API", "native threads", "VideoToolbox"],
+  },
+  {
+    icon: "browser", name: "Browsers", pkg: "@muxen/web", start: "start/browser/",
+    text: "WebAssembly in Web Workers: threads and SIMD on cross-origin isolated pages, single-threaded elsewhere.",
+    tags: ["WebAssembly", "Web Workers", "SIMD"],
+  },
+  {
+    icon: "phone", name: "React Native", pkg: "@muxen/react-native", start: "start/react-native/",
+    text: "C++ through JSI (Nitro) on iOS 15.1+ and Android API 24+, with VideoToolbox and MediaCodec.",
+    tags: ["Nitro / JSI", "VideoToolbox", "MediaCodec"],
+  },
+] as const;
+---
+<div class="mx-engines not-content">
+  <div class="root">
+    <span class="kw">import</span> {"{ transcode }"} <span class="kw">from</span> <span class="str">"muxen"</span>
+  </div>
+  <div class="wires" aria-hidden="true"><span></span><span></span><span></span></div>
+  <div class="cards">
+    {ENGINES.map((e) => (
+      <a class="engine" href={href(e.start)}>
+        <span class="icon"><Icon name={e.icon} size="1.35rem" /></span>
+        <h3>{e.name}</h3>
+        <code class="pkg">{e.pkg}</code>
+        <p>{e.text}</p>
+        <ul>{e.tags.map((t) => <li>{t}</li>)}</ul>
+        <span class="go">Start <Icon name="arrowRight" size="0.9rem" /></span>
+      </a>
+    ))}
+  </div>
+  <p class="core">
+    <span>One C++ core</span><span>·</span><span>FFmpeg 9.1</span><span>·</span><span>one conformance suite</span>
+  </p>
+</div>
+
+<style>
+  .mx-engines {
+    display: grid;
+    justify-items: center;
+  }
+  .root {
+    position: relative;
+    z-index: 1;
+    padding: 0.7rem 1.1rem;
+    border: 1px solid var(--mx-accent-border);
+    border-radius: 0.8rem;
+    background: var(--mx-bg-raised);
+    font-family: var(--__sl-font-mono);
+    font-size: clamp(0.78rem, 2.2vw, 0.95rem);
+    color: var(--mx-fg);
+    box-shadow:
+      0 0 0 5px var(--mx-accent-bg),
+      var(--mx-shadow);
+    white-space: nowrap;
+  }
+  .kw {
+    color: var(--mx-accent-2);
+  }
+  .str {
+    color: var(--mx-accent);
+  }
+  .wires {
+    position: relative;
+    width: calc(100% * 2 / 3);
+    height: 2.75rem;
+    border: 1.5px solid var(--mx-border-strong);
+    border-bottom: 0;
+    border-radius: 0.9rem 0.9rem 0 0;
+    margin-top: 1.4rem;
+  }
+  .wires::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: -1.4rem;
+    height: 4.15rem;
+    border-left: 1.5px solid var(--mx-border-strong);
+  }
+  .wires span {
+    position: absolute;
+    top: -4px;
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--mx-amber);
+    box-shadow: 0 0 10px rgb(255 181 71 / 0.8);
+    offset-rotate: 0deg;
+    animation: travel 4.5s var(--mx-ease) infinite;
+  }
+  .wires span:nth-child(1) { left: -4px; animation-delay: 0s; }
+  .wires span:nth-child(2) { left: calc(50% - 4px); animation-delay: 1.5s; }
+  .wires span:nth-child(3) { right: -4px; animation-delay: 3s; }
+  @keyframes travel {
+    0% { opacity: 0; transform: translateY(0); }
+    15% { opacity: 1; }
+    60% { opacity: 1; transform: translateY(2.75rem); }
+    70%, 100% { opacity: 0; transform: translateY(2.75rem); }
+  }
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1rem;
+    width: 100%;
+  }
+  .engine {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    padding: 1.4rem 1.35rem 1.25rem;
+    border: 1px solid var(--mx-border);
+    border-radius: var(--mx-radius-lg);
+    background: var(--mx-bg-raised);
+    color: inherit;
+    text-decoration: none;
+    box-shadow: var(--mx-shadow-sm);
+    transition:
+      transform 0.3s var(--mx-ease),
+      border-color 0.2s,
+      box-shadow 0.3s;
+  }
+  .engine::before {
+    content: "";
+    position: absolute;
+    inset: -1px -1px auto;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--mx-grad);
+    opacity: 0;
+    transition: opacity 0.2s;
+  }
+  .engine:hover {
+    transform: translateY(-3px);
+    border-color: var(--mx-accent-border);
+    box-shadow: var(--mx-shadow);
+  }
+  .engine:hover::before {
+    opacity: 1;
+  }
+  .icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.6rem;
+    height: 2.6rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--mx-accent-border);
+    background: var(--mx-accent-bg);
+    color: var(--mx-accent);
+    margin-bottom: 0.35rem;
+  }
+  h3 {
+    margin: 0;
+    font-size: 1.15rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--mx-fg);
+  }
+  .pkg {
+    align-self: flex-start;
+    font-family: var(--__sl-font-mono);
+    font-size: 0.78rem;
+    color: var(--mx-accent);
+  }
+  p {
+    margin: 0;
+    color: var(--mx-muted);
+    font-size: 0.93rem;
+    line-height: 1.6;
+  }
+  ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin: 0.3rem 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    background: var(--mx-surface-2);
+    color: var(--mx-fg-2);
+  }
+  .go {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    margin-top: auto;
+    padding-top: 0.6rem;
+    font-size: 0.88rem;
+    font-weight: 650;
+    color: var(--mx-accent);
+  }
+  .go :global(svg) {
+    transition: transform 0.25s var(--mx-ease);
+  }
+  .engine:hover .go :global(svg) {
+    transform: translateX(3px);
+  }
+  .core {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.5rem;
+    margin: 1.75rem 0 0;
+    font-size: 0.85rem;
+    color: var(--mx-muted);
+  }
+  @media (max-width: 52rem) {
+    .cards {
+      grid-template-columns: 1fr;
+    }
+    .wires {
+      width: 0;
+      border: 0;
+      height: 1.4rem;
+      margin-top: 0;
+    }
+    .wires::before {
+      top: 0;
+      height: 1.4rem;
+    }
+    .wires span {
+      display: none;
+    }
+  }
+</style>

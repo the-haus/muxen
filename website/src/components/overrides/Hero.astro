@@ -1,0 +1,188 @@
+---
+// The home page hero (only the home page has `hero` frontmatter).
+import Icon from "../ui/Icon.astro";
+import MediaMotif from "../home/MediaMotif.astro";
+import { href } from "../../lib/site.mjs";
+
+const { data, id } = Astro.locals.starlightRoute.entry;
+// The 404 page has a hero too; it gets the headline without the badge, platforms and motif.
+const home = id === "index" || id === "";
+const { title = data.title, tagline, actions = [] } = data.hero || {};
+// "One FFmpeg API for web, React Native and Node." → the second half gets the brand ramp.
+const at = title.indexOf(" for ");
+const [lead, rest] = at > 0 ? [title.slice(0, at), title.slice(at + 1)] : [title, ""];
+---
+<section class="mx-hero">
+  <div class="glow" aria-hidden="true"></div>
+  <div class="grid" aria-hidden="true"></div>
+  <div class="inner">
+    {home && <a class="badge" href={href("playground/")}>
+      <span class="dot"></span>
+      <span>FFmpeg 9.1, live in this browser</span>
+      <Icon name="arrowRight" size="0.85rem" />
+    </a>}
+    <h1 id="_top">
+      <span class="lead">{lead}</span>
+      {rest && <span class="mx-gradient-text">{rest}</span>}
+    </h1>
+    {tagline && <p class="tagline">{tagline}</p>}
+    <div class="actions">
+      {actions.map((a, i) => (
+        <a class:list={["mx-btn", a.variant ?? "primary"]} href={a.link}>
+          {a.text}
+          {i === 0 && <Icon name="arrowRight" size="1rem" />}
+        </a>
+      ))}
+      {!home && actions.length === 0 && (
+        <>
+          <a class="mx-btn primary" href={href("")}>Home <Icon name="arrowRight" size="1rem" /></a>
+          <a class="mx-btn" href={href("start/")}>Getting started</a>
+        </>
+      )}
+    </div>
+    {home && <ul class="platforms" aria-label="Runs on">
+      <li><Icon name="node" size="1rem" /> Node.js 20+</li>
+      <li><Icon name="browser" size="1rem" /> Browsers</li>
+      <li><Icon name="phone" size="1rem" /> iOS 15.1+</li>
+      <li><Icon name="phone" size="1rem" /> Android API 24+</li>
+    </ul>}
+  </div>
+  {home && <div class="motif">
+    <MediaMotif />
+  </div>}
+</section>
+
+<style>
+  .mx-hero {
+    position: relative;
+    padding: clamp(3rem, 8vw, 6rem) clamp(1.1rem, 4vw, 3rem) clamp(2.5rem, 6vw, 4.5rem);
+    overflow: hidden;
+    isolation: isolate;
+  }
+  .glow {
+    position: absolute;
+    inset: -10rem -10rem auto;
+    height: 44rem;
+    z-index: -1;
+    background:
+      radial-gradient(32rem 22rem at 30% 40%, rgb(45 240 176 / calc(0.16 * var(--mx-glow))), transparent 70%),
+      radial-gradient(30rem 22rem at 72% 30%, rgb(31 164 240 / calc(0.16 * var(--mx-glow))), transparent 70%),
+      radial-gradient(14rem 10rem at 58% 62%, rgb(255 181 71 / calc(0.08 * var(--mx-glow))), transparent 70%);
+    filter: blur(8px);
+  }
+  .grid {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background-image:
+      linear-gradient(var(--mx-border) 1px, transparent 1px),
+      linear-gradient(90deg, var(--mx-border) 1px, transparent 1px);
+    background-size: 44px 44px;
+    background-position: center top;
+    mask-image: radial-gradient(60rem 30rem at 50% 0%, #000 0%, transparent 75%);
+    -webkit-mask-image: radial-gradient(60rem 30rem at 50% 0%, #000 0%, transparent 75%);
+    opacity: 0.55;
+  }
+  .inner {
+    max-width: 72rem;
+    margin-inline: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.3rem 0.8rem 0.3rem 0.6rem;
+    border: 1px solid var(--mx-border-strong);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--mx-bg-raised) 80%, transparent);
+    color: var(--mx-fg-2);
+    font-size: 0.82rem;
+    font-weight: 550;
+    text-decoration: none;
+    box-shadow: var(--mx-shadow-sm);
+    transition:
+      border-color 0.2s,
+      color 0.2s;
+  }
+  .badge:hover {
+    border-color: var(--mx-accent-border);
+    color: var(--mx-fg);
+  }
+  .badge .dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 999px;
+    background: var(--mx-amber);
+    box-shadow: 0 0 0 3px rgb(255 181 71 / 0.2);
+    animation: pulse 2.4s ease-in-out infinite;
+  }
+  .badge :global(svg) {
+    color: var(--mx-faint);
+    transition: transform 0.25s var(--mx-ease);
+  }
+  .badge:hover :global(svg) {
+    transform: translateX(2px);
+  }
+  h1 {
+    margin: 1.5rem 0 0;
+    font-size: clamp(2.4rem, 6.2vw, 4.4rem);
+    line-height: 1.02;
+    font-weight: 800;
+    letter-spacing: -0.05em;
+    color: var(--mx-fg);
+    text-wrap: balance;
+  }
+  h1 span {
+    display: block;
+  }
+  h1 .mx-gradient-text {
+    padding-bottom: 0.08em;
+  }
+  .tagline {
+    margin: 1.4rem 0 0;
+    max-width: 44rem;
+    font-size: clamp(1.02rem, 1.6vw, 1.15rem);
+    line-height: 1.65;
+    color: var(--mx-muted);
+    text-wrap: pretty;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.75rem;
+    margin-top: 2rem;
+  }
+  .platforms {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.4rem 1.25rem;
+    margin: 1.75rem 0 0;
+    padding: 0;
+    list-style: none;
+    color: var(--mx-muted);
+    font-size: 0.85rem;
+  }
+  .platforms li {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .platforms :global(svg) {
+    color: var(--mx-accent);
+  }
+  .motif {
+    max-width: 62rem;
+    margin: clamp(2.5rem, 6vw, 4rem) auto 0;
+  }
+  @keyframes pulse {
+    50% {
+      box-shadow: 0 0 0 6px rgb(255 181 71 / 0.06);
+    }
+  }
+</style>

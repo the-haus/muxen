@@ -1,0 +1,25 @@
+---
+// The Muxen mark: a five-bar level meter shaped like an "m", with the amber playhead.
+// Same drawing as src/assets/logo.svg and public/favicon.svg.
+interface Props { size?: string; class?: string }
+const { size = "1.75rem", class: className } = Astro.props;
+const id = `mx-mark-${Math.random().toString(36).slice(2, 8)}`;
+---
+<svg class={className} width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">
+  <defs>
+    <linearGradient id={id} x1="3" y1="1" x2="29" y2="31" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2DF0B0" />
+      <stop offset=".55" stop-color="#14C9C2" />
+      <stop offset="1" stop-color="#1FA4F0" />
+    </linearGradient>
+  </defs>
+  <rect width="32" height="32" rx="9" fill={`url(#${id})`} />
+  <g fill="#04201A">
+    <rect x="5.2" y="8.5" width="3" height="15" rx="1.5" />
+    <rect x="10.1" y="13" width="3" height="10.5" rx="1.5" />
+    <rect x="15" y="17.5" width="3" height="6" rx="1.5" />
+    <rect x="19.9" y="13" width="3" height="10.5" rx="1.5" />
+    <rect x="24.8" y="8.5" width="3" height="15" rx="1.5" />
+  </g>
+  <circle cx="16.5" cy="11.5" r="2.4" fill="#FFB547" stroke="#04201A" stroke-width="1.2" />
+</svg>

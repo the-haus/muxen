@@ -12,7 +12,7 @@ const cell = (s: string) => escapeHtml(s).replace(/`([^`]+)`/g, "<code>$1</code>
 const pairs = table === "node" ? [[1, 2]] : [[1, 2], [3, 4]];
 const footnotes = table === "web" ? data.footnotes : [];
 ---
-<div class="ffb-bench not-content">
+<div class="mx-bench not-content">
   <table>
     <thead>
       <tr>{t.head.map((h, i) => <th class={i ? "num" : ""}>{h}</th>)}</tr>
@@ -38,16 +38,16 @@ const footnotes = table === "web" ? data.footnotes : [];
       ))}
     </tbody>
   </table>
-  {footnotes.length > 0 && <div class="ffb-footnote">{footnotes.map((f) => <p set:html={cell(f)} />)}</div>}
+  {footnotes.length > 0 && <div class="mx-footnote">{footnotes.map((f) => <p set:html={cell(f)} />)}</div>}
 </div>
 <style>
-  .ffb-bench { overflow-x: auto; margin: 1rem 0; }
-  .ffb-bench table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
-  .ffb-bench th, .ffb-bench td { padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--ffb-border); vertical-align: top; }
-  .ffb-bench th { font-weight: 600; color: var(--sl-color-white); text-align: left; }
-  .ffb-bench .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 6.5rem; }
-  .ffb-bench .bar { display: block; height: 0.3rem; border-radius: 999px; margin: 0.3rem 0 0 auto; }
-  .ffb-bench .bar.ours { background: var(--ffb-grad); }
-  .ffb-bench .bar.theirs { background: var(--sl-color-gray-4); }
-  .ffb-footnote p { margin: 0.3rem 0; }
+  .mx-bench { overflow-x: auto; margin: 1rem 0; }
+  .mx-bench table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+  .mx-bench th, .mx-bench td { padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--mx-border); vertical-align: top; }
+  .mx-bench th { font-weight: 600; color: var(--sl-color-white); text-align: left; }
+  .mx-bench .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 6.5rem; }
+  .mx-bench .bar { display: block; height: 0.3rem; border-radius: 999px; margin: 0.3rem 0 0 auto; }
+  .mx-bench .bar.ours { background: var(--mx-grad); }
+  .mx-bench .bar.theirs { background: var(--sl-color-gray-4); }
+  .mx-footnote p { margin: 0.3rem 0; }
 </style>

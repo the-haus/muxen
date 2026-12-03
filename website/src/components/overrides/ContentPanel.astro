@@ -1,0 +1,6 @@
+---
+// Docs pages keep Starlight's reading column; the home page (the one with a hero) is full width.
+import Default from "@astrojs/starlight/components/ContentPanel.astro";
+const home = Boolean(Astro.locals.starlightRoute.entry.data.hero);
+---
+{home ? <div class="mx-home"><slot /></div> : <Default><slot /></Default>}

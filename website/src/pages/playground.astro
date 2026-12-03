@@ -1,6 +1,7 @@
 ---
 import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
 import { Aside } from "@astrojs/starlight/components";
+import Icon from "../components/ui/Icon.astro";
 
 const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL : import.meta.env.BASE_URL + "/";
 ---
@@ -8,6 +9,7 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
   frontmatter={{
     title: "Playground",
     description: "Run @muxen/web in your browser: probe, thumbnail, waveform and transcode your own file or a sample clip.",
+    template: "splash",
     tableOfContents: false,
     head: [
       // coi-serviceworker makes static hosts without COOP/COEP headers (GitHub Pages)
@@ -30,114 +32,152 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
   </p>
 
   <div class="pg not-content">
-    <div class="pg-status">
+    <div class="pg-status" role="status">
       <span id="pg-threads" class="pg-badge">Loading FFmpeg…</span>
       <span id="pg-env" class="pg-muted"></span>
     </div>
 
-    <section class="pg-card" id="pg-drop">
-      <h2>1 · Pick a file</h2>
-      <div class="pg-row">
-        <label class="pg-button pg-primary">
-          Choose a video or audio file
-          <input type="file" id="pg-input" accept="video/*,audio/*,image/*,.mkv,.webm,.mov,.flac,.opus" hidden />
+    <div class="pg-top">
+      <section class="pg-card pg-input" id="pg-drop">
+        <header class="pg-head">
+          <span class="pg-step">1</span>
+          <h2>Pick a file</h2>
+        </header>
+        <label class="pg-dropzone">
+          <input type="file" id="pg-input" accept="video/*,audio/*,image/*,.mkv,.webm,.mov,.flac,.opus" class="pg-file-input" />
+          <span class="pg-drop-icon"><Icon name="upload" size="1.4rem" /></span>
+          <span class="pg-drop-title">Choose a video or audio file</span>
+          <span class="pg-drop-sub">or drop it here</span>
         </label>
-        <button class="pg-button" id="pg-sample" type="button">Use the sample clip (5 s, 720p)</button>
-        <span id="pg-file" class="pg-muted">…or drop a file here.</span>
-      </div>
-      <div class="pg-row">
-        <button class="pg-button" id="pg-run-all" data-needs-input type="button" disabled>Run everything</button>
-        <button class="pg-button pg-danger" id="pg-cancel" type="button" hidden>Cancel</button>
-      </div>
-    </section>
-
-    <section class="pg-card">
-      <h2>2 · <code>probe(file)</code></h2>
-      <div class="pg-row">
-        <button class="pg-button" id="pg-run-probe" data-needs-input type="button" disabled>Probe</button>
-        <span id="pg-probe-sum" class="pg-muted"></span>
-      </div>
-      <details>
-        <summary>The <code>ProbeResult</code> JSON</summary>
-        <pre id="pg-probe-out" class="pg-pre"></pre>
-      </details>
-    </section>
-
-    <div class="pg-grid">
-      <section class="pg-card">
-        <h2>3 · <code>thumbnail(file)</code></h2>
         <div class="pg-row">
-          <label>at <input id="pg-thumb-at" type="number" value="1" min="0" step="0.1" class="pg-num" /> s</label>
-          <label><select id="pg-thumb-format"><option value="webp">WebP</option><option value="jpeg">JPEG</option><option value="png">PNG</option></select></label>
-          <label><input type="checkbox" id="pg-thumb-rep" /> representative</label>
-          <button class="pg-button" id="pg-run-thumb" data-needs-input type="button" disabled>Thumbnail</button>
+          <button class="pg-button" id="pg-sample" type="button"><Icon name="film" size="1rem" /> Use the sample clip (5 s, 720p)</button>
         </div>
-        <img id="pg-thumb" alt="The thumbnail" class="pg-media" />
-        <div id="pg-thumb-meta" class="pg-muted"></div>
+        <div class="pg-file-line">
+          <Icon name="film" size="0.95rem" />
+          <span id="pg-file" class="pg-muted">No file yet.</span>
+        </div>
+        <div class="pg-row">
+          <button class="pg-button pg-primary" id="pg-run-all" data-needs-input type="button" disabled><Icon name="play" size="0.9rem" /> Run everything</button>
+          <button class="pg-button pg-danger" id="pg-cancel" type="button" hidden>Cancel</button>
+        </div>
       </section>
 
-      <section class="pg-card">
-        <h2>4 · <code>waveform(file)</code></h2>
-        <div class="pg-row">
-          <button class="pg-button" id="pg-run-wave" data-needs-input type="button" disabled>Waveform</button>
-          <span class="pg-muted">peaks (light) and RMS (solid)</span>
-        </div>
-        <canvas id="pg-wave" class="pg-wave"></canvas>
-        <div id="pg-wave-meta" class="pg-muted"></div>
+      <section class="pg-card pg-probe" id="pg-card-probe">
+        <header class="pg-head">
+          <span class="pg-step">2</span>
+          <h2><code>probe(file)</code></h2>
+          <button class="pg-button pg-sm" id="pg-run-probe" data-needs-input type="button" disabled>Probe</button>
+        </header>
+        <div id="pg-probe-chips" class="pg-chips" aria-hidden="true"></div>
+        <p id="pg-probe-sum" class="pg-muted pg-sum"></p>
+        <p class="pg-empty">Container, duration and every stream, as a typed <code>ProbeResult</code>.</p>
+        <details class="pg-details">
+          <summary>The <code>ProbeResult</code> JSON</summary>
+          <pre id="pg-probe-out" class="pg-pre"></pre>
+        </details>
       </section>
     </div>
 
-    <section class="pg-card">
-      <h2>5 · <code>transcode(file, options)</code></h2>
-      <div class="pg-controls">
-        <label>Output
-          <select id="pg-target">
-            <option value="mp4-h264">MP4 · H.264 + AAC</option>
-            <option value="webm-vp9">WebM · VP9 + Opus</option>
-            <option value="webm-vp8">WebM · VP8 + Opus</option>
-            <option value="gif">GIF (12 fps)</option>
-            <option value="m4a-aac">M4A · AAC (audio only)</option>
-            <option value="ogg-opus">Ogg · Opus (audio only)</option>
-            <option value="mp3">MP3 (audio only)</option>
-          </select>
-        </label>
-        <label>maxSize
-          <select id="pg-maxsize">
-            <option value="320">320 px</option>
-            <option value="480">480 px</option>
-            <option value="640" selected>640 px</option>
-            <option value="1280">1280 px</option>
-            <option value="0">original</option>
-          </select>
-        </label>
-        <label>preset
-          <select id="pg-preset">
-            <option value="fastest" selected>fastest</option>
-            <option value="fast">fast</option>
-            <option value="balanced">balanced</option>
-          </select>
-        </label>
-        <label>quality <span id="pg-quality-v">60</span>
-          <input id="pg-quality" type="range" min="0" max="100" value="60" />
-        </label>
-        <label>start <input id="pg-start" type="text" placeholder="0:01.5" class="pg-num" /></label>
-        <label>end <input id="pg-end" type="text" placeholder="4" class="pg-num" /></label>
+    <div class="pg-grid">
+      <section class="pg-card" id="pg-card-thumb">
+        <header class="pg-head">
+          <span class="pg-step">3</span>
+          <h2><code>thumbnail(file)</code></h2>
+          <button class="pg-button pg-sm" id="pg-run-thumb" data-needs-input type="button" disabled>Thumbnail</button>
+        </header>
+        <div class="pg-controls pg-controls-inline">
+          <label>at (s) <input id="pg-thumb-at" type="number" value="1" min="0" step="0.1" class="pg-num" /></label>
+          <label>format
+            <select id="pg-thumb-format"><option value="webp">WebP</option><option value="jpeg">JPEG</option><option value="png">PNG</option></select>
+          </label>
+          <label class="pg-check"><input type="checkbox" id="pg-thumb-rep" /> representative</label>
+        </div>
+        <div class="pg-frame">
+          <img id="pg-thumb" alt="The thumbnail" class="pg-media" />
+          <span class="pg-frame-empty"><Icon name="film" size="1.5rem" /> A still, 640 px wide</span>
+        </div>
+        <div id="pg-thumb-meta" class="pg-muted pg-meta"></div>
+      </section>
+
+      <section class="pg-card" id="pg-card-wave">
+        <header class="pg-head">
+          <span class="pg-step">4</span>
+          <h2><code>waveform(file)</code></h2>
+          <button class="pg-button pg-sm" id="pg-run-wave" data-needs-input type="button" disabled>Waveform</button>
+        </header>
+        <p class="pg-legend"><span class="sw rms"></span> RMS <span class="sw peak"></span> peaks, scaled to the loudest</p>
+        <div class="pg-wave-box">
+          <canvas id="pg-wave" class="pg-wave"></canvas>
+        </div>
+        <div id="pg-wave-meta" class="pg-muted pg-meta"></div>
+      </section>
+    </div>
+
+    <section class="pg-card pg-transcode" id="pg-card-transcode">
+      <header class="pg-head">
+        <span class="pg-step">5</span>
+        <h2><code>transcode(file, options)</code></h2>
+      </header>
+      <div class="pg-tc">
+        <div class="pg-tc-side">
+          <div class="pg-controls">
+            <label>Output
+              <select id="pg-target">
+                <option value="mp4-h264">MP4 · H.264 + AAC</option>
+                <option value="webm-vp9">WebM · VP9 + Opus</option>
+                <option value="webm-vp8">WebM · VP8 + Opus</option>
+                <option value="gif">GIF (12 fps)</option>
+                <option value="m4a-aac">M4A · AAC (audio only)</option>
+                <option value="ogg-opus">Ogg · Opus (audio only)</option>
+                <option value="mp3">MP3 (audio only)</option>
+              </select>
+            </label>
+            <label>maxSize
+              <select id="pg-maxsize">
+                <option value="320">320 px</option>
+                <option value="480">480 px</option>
+                <option value="640" selected>640 px</option>
+                <option value="1280">1280 px</option>
+                <option value="0">original</option>
+              </select>
+            </label>
+            <label>preset
+              <select id="pg-preset">
+                <option value="fastest" selected>fastest</option>
+                <option value="fast">fast</option>
+                <option value="balanced">balanced</option>
+              </select>
+            </label>
+            <label class="pg-range">quality <output id="pg-quality-v">60</output>
+              <input id="pg-quality" type="range" min="0" max="100" value="60" />
+            </label>
+            <label>start <input id="pg-start" type="text" placeholder="0:01.5" class="pg-num" /></label>
+            <label>end <input id="pg-end" type="text" placeholder="4" class="pg-num" /></label>
+          </div>
+          <div class="pg-row">
+            <button class="pg-button pg-primary" id="pg-run-transcode" data-needs-input type="button" disabled>Transcode</button>
+          </div>
+          <div class="pg-progress-wrap">
+            <progress id="pg-progress" max="1" value="0"></progress>
+            <div id="pg-progress-text" class="pg-muted pg-meta"></div>
+          </div>
+          <pre id="pg-options" class="pg-pre pg-small"></pre>
+        </div>
+        <div class="pg-tc-out">
+          <div class="pg-frame pg-result-frame">
+            <div id="pg-result" class="pg-result"></div>
+            <span class="pg-frame-empty"><Icon name="play" size="1.5rem" /> The result plays here</span>
+          </div>
+          <div id="pg-out-meta" class="pg-muted pg-meta"></div>
+          <a id="pg-download" class="pg-button" hidden>Download</a>
+        </div>
       </div>
-      <div class="pg-row">
-        <button class="pg-button pg-primary" id="pg-run-transcode" data-needs-input type="button" disabled>Transcode</button>
-        <progress id="pg-progress" max="1" value="0"></progress>
-      </div>
-      <div id="pg-progress-text" class="pg-muted"></div>
-      <pre id="pg-options" class="pg-pre pg-small"></pre>
-      <div id="pg-result" class="pg-result"></div>
-      <div id="pg-out-meta" class="pg-muted"></div>
-      <a id="pg-download" class="pg-button" hidden>Download</a>
     </section>
 
-    <section class="pg-card">
-      <h2>Log</h2>
+    <details class="pg-card pg-log-card">
+      <summary><h2>Log</h2></summary>
       <pre id="pg-log" class="pg-pre pg-log"></pre>
-    </section>
+    </details>
   </div>
 
   <Aside title="Threads">
@@ -151,48 +191,579 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
 </StarlightPage>
 
 <style is:global>
-  .pg { display: flex; flex-direction: column; gap: 1rem; margin-top: 1rem; }
-  .pg-status { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+  .pg {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    margin-block: 1.5rem;
+  }
+  .pg code {
+    font-family: var(--__sl-font-mono);
+  }
+  .pg-status {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.75rem;
+    align-items: center;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--mx-border);
+    border-radius: var(--mx-radius);
+    background: var(--mx-bg-raised);
+  }
   .pg-badge {
-    font-size: 0.8rem; font-weight: 600; padding: 0.2rem 0.65rem; border-radius: 999px;
-    border: 1px solid var(--ffb-border); background: var(--ffb-card-bg);
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.8rem;
+    font-weight: 650;
+    padding: 0.22rem 0.7rem 0.22rem 0.55rem;
+    border-radius: 999px;
+    border: 1px solid var(--mx-border-strong);
+    background: var(--mx-surface);
+    color: var(--mx-fg);
+    white-space: nowrap;
   }
-  .pg-badge[data-on="true"] { background: var(--sl-color-accent-low); color: var(--sl-color-accent-high); border-color: var(--sl-color-accent); }
-  .pg-muted { font-size: 0.85rem; color: var(--sl-color-gray-3); }
+  .pg-badge::before {
+    content: "";
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 999px;
+    background: var(--mx-faint);
+    animation: pg-blink 1s ease-in-out infinite;
+  }
+  .pg-badge[data-on]::before {
+    animation: none;
+  }
+  .pg-badge[data-on="true"] {
+    background: var(--mx-accent-bg);
+    border-color: var(--mx-accent-border);
+    color: var(--mx-accent);
+  }
+  .pg-badge[data-on="true"]::before {
+    background: var(--mx-accent);
+    box-shadow: 0 0 0 3px var(--mx-accent-bg);
+  }
+  .pg-badge[data-on="false"]::before {
+    background: var(--mx-amber);
+    box-shadow: 0 0 0 3px rgb(255 181 71 / 0.2);
+  }
+  @keyframes pg-blink {
+    50% { opacity: 0.3; }
+  }
+  .pg-muted {
+    font-size: 0.85rem;
+    color: var(--mx-muted);
+  }
+  .pg-meta {
+    font-variant-numeric: tabular-nums;
+    line-height: 1.5;
+  }
+  .pg-meta:empty {
+    display: none;
+  }
+
+  .pg-top {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    gap: 1rem;
+  }
+  .pg-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+  }
+  @media (max-width: 52rem) {
+    .pg-top,
+    .pg-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
   .pg-card {
-    border: 1px solid var(--ffb-border); border-radius: 0.8rem; padding: 1rem 1.1rem;
-    background: var(--ffb-card-bg); display: flex; flex-direction: column; gap: 0.6rem; min-width: 0;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+    min-width: 0;
+    padding: 1.15rem 1.2rem 1.2rem;
+    border: 1px solid var(--mx-border);
+    border-radius: var(--mx-radius-lg);
+    background: var(--mx-bg-raised);
+    box-shadow: var(--mx-shadow-sm);
+    transition: border-color 0.2s, box-shadow 0.2s;
   }
-  .pg-card[data-over] { outline: 2px dashed var(--sl-color-accent); }
-  .pg-card h2 { font-size: 1rem; margin: 0; color: var(--sl-color-white); }
-  .pg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 1rem; }
-  .pg-row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
-  .pg-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.6rem; }
-  .pg-controls label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--sl-color-gray-2); }
-  .pg select, .pg input[type="text"], .pg input[type="number"] {
-    font: inherit; font-size: 0.85rem; padding: 0.3rem 0.45rem; border-radius: 0.4rem;
-    border: 1px solid var(--ffb-border); background: var(--sl-color-black); color: var(--sl-color-white);
+  .pg-card[data-over] {
+    border-color: var(--mx-accent);
+    box-shadow: 0 0 0 4px var(--mx-accent-bg);
   }
-  .pg-num { width: 6rem; }
+  .pg-head {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+  }
+  .pg-head h2 {
+    flex: 1;
+    margin: 0;
+    font-size: 0.98rem;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    color: var(--mx-fg);
+  }
+  .pg-head h2 code {
+    font-size: 0.88rem;
+  }
+  .pg-step {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.6rem;
+    height: 1.6rem;
+    flex-shrink: 0;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: var(--mx-fg);
+    background: var(--mx-surface-2);
+    box-shadow: inset 0 0 0 1px var(--mx-border-strong);
+    font-variant-numeric: tabular-nums;
+    transition: background 0.2s, color 0.2s;
+  }
+  .pg-card[data-done] .pg-step {
+    background: var(--mx-grad);
+    color: var(--mx-ink);
+    box-shadow: none;
+  }
+
+  .pg-file-input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .pg-dropzone {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    gap: 0.3rem;
+    padding: 1.5rem 1rem;
+    border: 1.5px dashed var(--mx-border-strong);
+    border-radius: var(--mx-radius);
+    background:
+      radial-gradient(20rem 8rem at 50% 0%, var(--mx-accent-bg), transparent 70%),
+      var(--mx-surface);
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.2s, background-color 0.2s;
+  }
+  .pg-dropzone:hover,
+  .pg-card[data-over] .pg-dropzone {
+    border-color: var(--mx-accent);
+  }
+  .pg-dropzone:has(:focus-visible) {
+    outline: 2px solid var(--mx-accent);
+    outline-offset: 2px;
+  }
+  .pg-drop-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 0.8rem;
+    background: var(--mx-grad);
+    color: var(--mx-ink);
+    margin-bottom: 0.35rem;
+    box-shadow: 0 8px 20px -8px rgb(20 201 194 / 0.6);
+  }
+  .pg-drop-title {
+    font-weight: 650;
+    color: var(--mx-fg);
+  }
+  .pg-drop-sub {
+    font-size: 0.82rem;
+    color: var(--mx-muted);
+  }
+  .pg-file-line {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-width: 0;
+    color: var(--mx-faint);
+  }
+  .pg-file-line .pg-muted {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--__sl-font-mono);
+    font-size: 0.8rem;
+  }
+
+  .pg-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    align-items: center;
+  }
+  .pg-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.7rem;
+  }
+  .pg-controls-inline {
+    grid-template-columns: repeat(3, auto);
+    justify-content: start;
+    align-items: end;
+  }
+  @media (max-width: 30rem) {
+    .pg-controls-inline {
+      grid-template-columns: repeat(2, auto);
+    }
+  }
+  .pg-controls label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--mx-muted);
+  }
+  .pg-controls label.pg-check {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.4rem;
+    height: 2.1rem;
+    font-size: 0.82rem;
+    color: var(--mx-fg-2);
+  }
+  .pg-range output {
+    font-family: var(--__sl-font-mono);
+    color: var(--mx-accent);
+  }
+  .pg select,
+  .pg input[type="text"],
+  .pg input[type="number"] {
+    font: inherit;
+    font-size: 0.86rem;
+    font-weight: 500;
+    height: 2.1rem;
+    padding: 0 0.6rem;
+    border-radius: 0.55rem;
+    border: 1px solid var(--mx-border-strong);
+    background: var(--mx-bg);
+    color: var(--mx-fg);
+    transition: border-color 0.15s;
+  }
+  .pg select:hover,
+  .pg input[type="text"]:hover,
+  .pg input[type="number"]:hover {
+    border-color: var(--mx-faint);
+  }
+  .pg input[type="range"],
+  .pg input[type="checkbox"] {
+    accent-color: var(--mx-teal);
+  }
+  .pg input[type="range"] {
+    height: 2.1rem;
+    margin: 0;
+  }
+  .pg-controls .pg-num {
+    width: 100%;
+  }
+  .pg-controls-inline .pg-num {
+    width: 5.5rem;
+  }
   .pg-button {
-    font: inherit; font-size: 0.85rem; font-weight: 600; padding: 0.4rem 0.85rem; border-radius: 0.5rem; cursor: pointer;
-    border: 1px solid var(--ffb-border); background: var(--sl-color-black); color: var(--sl-color-white); text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    font: inherit;
+    font-size: 0.86rem;
+    font-weight: 650;
+    height: 2.35rem;
+    padding: 0 0.95rem;
+    border-radius: 0.65rem;
+    cursor: pointer;
+    border: 1px solid var(--mx-border-strong);
+    background: var(--mx-bg);
+    color: var(--mx-fg);
+    text-decoration: none;
+    transition: border-color 0.15s, transform 0.2s var(--mx-ease), box-shadow 0.2s, opacity 0.2s;
   }
-  .pg-button:hover:not(:disabled) { border-color: var(--sl-color-accent); }
-  .pg-button:disabled { opacity: 0.45; cursor: not-allowed; }
-  .pg-primary { background: var(--ffb-grad); color: #fff; border-color: transparent; }
-  .pg-danger { border-color: #d9534f; color: #d9534f; }
-  .pg progress { flex: 1; min-width: 10rem; height: 0.6rem; accent-color: var(--sl-color-accent); }
+  .pg-button:hover:not(:disabled) {
+    border-color: var(--mx-accent-border);
+    transform: translateY(-1px);
+  }
+  .pg-button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .pg-button[hidden] {
+    display: none;
+  }
+  .pg-sm {
+    height: 1.95rem;
+    padding: 0 0.75rem;
+    font-size: 0.8rem;
+  }
+  .pg-primary {
+    background: var(--mx-grad);
+    color: var(--mx-ink);
+    border-color: transparent;
+    box-shadow: 0 6px 18px -8px rgb(20 201 194 / 0.6);
+  }
+  .pg-primary:hover:not(:disabled) {
+    border-color: transparent;
+  }
+  .pg-danger {
+    border-color: rgb(229 72 77 / 0.5);
+    color: #e5484d;
+  }
   .pg-pre {
-    margin: 0; max-height: 22rem; overflow: auto; font-size: 0.75rem; padding: 0.6rem 0.8rem;
-    border-radius: 0.5rem; background: var(--sl-color-black); border: 1px solid var(--ffb-border);
+    margin: 0;
+    max-height: 22rem;
+    overflow: auto;
+    font-family: var(--__sl-font-mono);
+    font-size: 0.75rem;
+    line-height: 1.6;
+    padding: 0.75rem 0.9rem;
+    border-radius: 0.6rem;
+    background: var(--mx-code-bg);
+    border: 1px solid var(--mx-border);
+    color: var(--mx-fg-2);
+    scrollbar-width: thin;
   }
-  .pg-pre:empty { display: none; }
-  .pg-small { max-height: 12rem; }
-  .pg-log { max-height: 12rem; }
-  .pg-media, .pg-result img, .pg-result video { width: 100%; border-radius: 0.5rem; background: #0003; min-height: 2rem; }
-  .pg-media:not([src]) { display: none; }
-  .pg-result audio { width: 100%; }
-  .pg-wave { width: 100%; height: 7rem; border-radius: 0.5rem; background: var(--sl-color-black); }
-  details summary { cursor: pointer; font-size: 0.85rem; }
+  .pg-pre:empty {
+    display: none;
+  }
+  .pg-small {
+    max-height: 12rem;
+  }
+  .pg-log {
+    max-height: 14rem;
+    margin-top: 0.75rem;
+  }
+
+  .pg-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+  .pg-chips:empty {
+    display: none;
+  }
+  .pg-chip {
+    display: inline-grid;
+    gap: 0.05rem;
+    padding: 0.4rem 0.65rem;
+    border-radius: 0.6rem;
+    background: var(--mx-surface);
+    border: 1px solid var(--mx-border);
+  }
+  .pg-chip b {
+    font-size: 0.65rem;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--mx-muted);
+  }
+  .pg-chip span {
+    font-family: var(--__sl-font-mono);
+    font-size: 0.82rem;
+    color: var(--mx-fg);
+  }
+  .pg-sum {
+    margin: 0;
+  }
+  .pg-sum:empty {
+    display: none;
+  }
+  .pg-empty {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--mx-muted);
+  }
+  .pg-probe:has(.pg-sum:not(:empty)) .pg-empty {
+    display: none;
+  }
+  .pg-details summary {
+    cursor: pointer;
+    font-size: 0.85rem;
+    color: var(--mx-muted);
+  }
+  .pg-details[open] summary {
+    margin-bottom: 0.6rem;
+  }
+  .pg-probe:not(:has(#pg-probe-out:not(:empty))) .pg-details {
+    display: none;
+  }
+  .pg-log-card summary {
+    cursor: pointer;
+    list-style: none;
+    display: flex;
+    align-items: center;
+  }
+  .pg-log-card summary::-webkit-details-marker {
+    display: none;
+  }
+  .pg-log-card summary::after {
+    content: "+";
+    margin-inline-start: auto;
+    font-size: 1.1rem;
+    color: var(--mx-muted);
+  }
+  .pg-log-card[open] summary::after {
+    content: "−";
+  }
+  .pg-log-card h2 {
+    margin: 0;
+    font-size: 0.98rem;
+    font-weight: 650;
+    color: var(--mx-fg);
+  }
+
+  .pg-frame {
+    position: relative;
+    display: grid;
+    place-items: center;
+    aspect-ratio: 16 / 9;
+    border-radius: var(--mx-radius);
+    overflow: hidden;
+    border: 1px solid var(--mx-border);
+    background:
+      repeating-linear-gradient(135deg, transparent 0 10px, rgb(127 127 127 / 0.05) 10px 20px),
+      var(--mx-surface);
+  }
+  .pg-frame-empty {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.85rem;
+    color: var(--mx-muted);
+  }
+  .pg-media {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #000;
+  }
+  .pg-media:not([src]) {
+    display: none;
+  }
+  .pg-frame:has(.pg-media[src]) .pg-frame-empty,
+  .pg-frame:has(.pg-result:not(:empty)) .pg-frame-empty {
+    display: none;
+  }
+  .pg-result:empty {
+    display: none;
+  }
+  .pg-result {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    background: #000;
+  }
+  .pg-result img,
+  .pg-result video {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  .pg-result audio {
+    width: calc(100% - 2rem);
+  }
+  .pg-result:has(audio) {
+    background: var(--mx-surface);
+  }
+
+  .pg-legend {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0;
+    font-size: 0.8rem;
+    color: var(--mx-muted);
+  }
+  .pg-legend .sw {
+    width: 0.7rem;
+    height: 0.7rem;
+    border-radius: 0.2rem;
+  }
+  .pg-legend .sw.rms {
+    background: var(--mx-grad);
+  }
+  .pg-legend .sw.peak {
+    background: var(--mx-border-strong);
+    margin-inline-start: 0.5rem;
+  }
+  .pg-wave-box {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    display: grid;
+    padding: 0.75rem;
+    border-radius: var(--mx-radius);
+    border: 1px solid var(--mx-border);
+    background:
+      linear-gradient(var(--mx-border), var(--mx-border)) center / 100% 1px no-repeat,
+      var(--mx-code-bg);
+  }
+  .pg-wave {
+    width: 100%;
+    height: 100%;
+    min-height: 6rem;
+  }
+
+  .pg-tc {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    gap: 1.25rem;
+    align-items: start;
+  }
+  @media (max-width: 52rem) {
+    .pg-tc {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .pg-tc-side,
+  .pg-tc-out {
+    display: grid;
+    gap: 0.85rem;
+    min-width: 0;
+  }
+  .pg-progress-wrap {
+    display: grid;
+    gap: 0.4rem;
+  }
+  .pg progress {
+    appearance: none;
+    width: 100%;
+    height: 0.5rem;
+    border: 0;
+    border-radius: 999px;
+    overflow: hidden;
+    background: var(--mx-surface-2);
+  }
+  .pg progress::-webkit-progress-bar {
+    background: var(--mx-surface-2);
+    border-radius: 999px;
+  }
+  .pg progress::-webkit-progress-value {
+    background: var(--mx-grad);
+    border-radius: 999px;
+  }
+  .pg progress::-moz-progress-bar {
+    background: var(--mx-grad);
+    border-radius: 999px;
+  }
+  #pg-download {
+    justify-self: start;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 </style>

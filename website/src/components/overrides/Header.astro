@@ -1,0 +1,176 @@
+---
+// The site header: the mark and wordmark, the main sections, search, the theme
+// switch and GitHub. Replaces Starlight's Header; Search stays Starlight's (Pagefind).
+import Search from "@astrojs/starlight/components/Search.astro";
+import ThemeSelect from "virtual:starlight/components/ThemeSelect";
+import Icon from "../ui/Icon.astro";
+import Logo from "../ui/Logo.astro";
+import { NAV, REPO, baseUrl, href } from "../../lib/site.mjs";
+
+const base = baseUrl();
+const here = Astro.url.pathname.startsWith(base) ? Astro.url.pathname.slice(base.length) : Astro.url.pathname.replace(/^\//, "");
+const { hasSidebar } = Astro.locals.starlightRoute;
+---
+<div class="mx-header" data-has-sidebar={hasSidebar ? "" : undefined}>
+  <a class="mx-brand" href={base} aria-label="Muxen home">
+    <Logo size="1.9rem" />
+    <span class="mx-wordmark">muxen</span>
+  </a>
+
+  <nav class="mx-nav" aria-label="Main">
+    {NAV.map((n) => {
+      const current = n.match.some((m) => here.startsWith(m));
+      return (
+        <a href={href(n.path)} aria-current={current ? "page" : undefined} data-live={n.path === "playground/" ? "" : undefined}>
+          {n.label}
+        </a>
+      );
+    })}
+  </nav>
+
+  <div class="mx-header-end">
+    <Search />
+    <ThemeSelect />
+    <a class="mx-icon-btn mx-gh" href={REPO} aria-label="Muxen on GitHub">
+      <Icon name="github" size="1.15rem" />
+    </a>
+    {!hasSidebar && <a class="mx-docs-btn" href={href("start/")}>Docs</a>}
+  </div>
+</div>
+
+<style>
+  .mx-header {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    height: 100%;
+    max-width: none;
+  }
+  .mx-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    flex-shrink: 0;
+    text-decoration: none;
+    color: var(--mx-fg);
+    border-radius: 0.6rem;
+  }
+  .mx-brand :global(svg) {
+    transition: transform 0.4s var(--mx-ease);
+  }
+  .mx-brand:hover :global(svg) {
+    transform: rotate(-6deg) scale(1.05);
+  }
+  .mx-wordmark {
+    font-size: 1.3rem;
+    font-weight: 750;
+    letter-spacing: -0.045em;
+    line-height: 1;
+    padding-bottom: 0.1rem;
+  }
+  .mx-nav {
+    display: none;
+    align-items: center;
+    gap: 0.15rem;
+    margin-inline-start: 1.25rem;
+  }
+  .mx-nav a {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.4rem 0.7rem;
+    border-radius: 0.55rem;
+    font-size: 0.9rem;
+    font-weight: 550;
+    color: var(--mx-muted);
+    text-decoration: none;
+    transition:
+      color 0.15s,
+      background-color 0.15s;
+  }
+  .mx-nav a:hover {
+    color: var(--mx-fg);
+    background: var(--mx-surface-2);
+  }
+  .mx-nav a[aria-current="page"] {
+    color: var(--mx-fg);
+  }
+  .mx-nav a[aria-current="page"]::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0.7rem;
+    bottom: calc((var(--sl-nav-height) - 2.1rem) / -2);
+    height: 2px;
+    border-radius: 2px;
+    background: var(--mx-grad);
+  }
+  .mx-nav a[data-live]::before {
+    content: "";
+    width: 0.4rem;
+    height: 0.4rem;
+    border-radius: 999px;
+    background: var(--mx-amber);
+    box-shadow: 0 0 0 3px rgb(255 181 71 / 0.18);
+  }
+  .mx-header-end {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-inline-start: auto;
+  }
+  .mx-icon-btn {
+    display: none;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: 0.65rem;
+    color: var(--mx-muted);
+    border: 1px solid transparent;
+    transition:
+      color 0.15s,
+      background-color 0.15s,
+      border-color 0.15s;
+  }
+  .mx-icon-btn:hover {
+    color: var(--mx-fg);
+    background: var(--mx-surface-2);
+    border-color: var(--mx-border);
+  }
+  .mx-docs-btn {
+    display: inline-flex;
+    align-items: center;
+    height: 2.25rem;
+    padding-inline: 0.9rem;
+    border-radius: 0.65rem;
+    background: var(--mx-fg);
+    color: var(--mx-bg);
+    font-size: 0.88rem;
+    font-weight: 650;
+    text-decoration: none;
+  }
+  @media (max-width: 29.99rem) {
+    .mx-header[data-has-sidebar] :global(mx-theme-toggle) {
+      display: none;
+    }
+  }
+  @media (min-width: 50rem) {
+    .mx-icon-btn {
+      display: inline-flex;
+    }
+  }
+  @media (min-width: 62rem) {
+    .mx-nav {
+      display: flex;
+    }
+    .mx-docs-btn {
+      display: none;
+    }
+  }
+  @media (max-width: 49.99rem) {
+    .mx-header :global(site-search) {
+      order: -1;
+    }
+  }
+</style>

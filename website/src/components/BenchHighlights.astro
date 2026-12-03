@@ -1,6 +1,7 @@
 ---
 // Headline numbers for the home page, taken from the README's benchmark tables.
-import { benchmarks, row } from "../lib/readme.mjs";
+// The bars are drawn from the same two figures each tile quotes.
+import { benchmarks, ms, row } from "../lib/readme.mjs";
 const { node, web } = benchmarks();
 const probe = row(node, "probe");
 const wave = row(node, "waveform");
@@ -9,20 +10,29 @@ const load = row(web, "load");
 const thumb = row(web, "thumbnail");
 const vp9 = row(web, "→ 360p VP9");
 const stats = [
-  { big: probe[3], what: "faster probe than spawning ffprobe", detail: `${probe[1]} vs ${probe[2]}, Node.js` },
-  { big: wave[3], what: "faster waveform than the ffmpeg CLI", detail: `${wave[1]} vs ${wave[2]}, 1000 buckets` },
-  { big: remux[3], what: "faster MP4 remux", detail: `${remux[1]} vs ${remux[2]}, stream copy` },
-  { big: load[1], what: "to load in the browser", detail: `ffmpeg.wasm: ${load[2]} (threaded builds)` },
-  { big: thumb[1], what: "for a 320 px JPEG thumbnail in the browser", detail: `ffmpeg.wasm: ${thumb[2]}` },
-  { big: vp9[1], what: "VP9 + Opus encode of a 5 s 720p clip in the browser", detail: `ffmpeg.wasm: ${vp9[2].replace(/[¹²]/g, "")}` },
-];
+  { big: probe[3], what: "faster probe than spawning ffprobe", detail: `${probe[1]} vs ${probe[2]}, Node.js`, ours: probe[1], theirs: probe[2] },
+  { big: wave[3], what: "faster waveform than the ffmpeg CLI", detail: `${wave[1]} vs ${wave[2]}, 1000 buckets`, ours: wave[1], theirs: wave[2] },
+  { big: remux[3], what: "faster MP4 remux", detail: `${remux[1]} vs ${remux[2]}, stream copy`, ours: remux[1], theirs: remux[2] },
+  { big: load[1], what: "to load in the browser", detail: `ffmpeg.wasm: ${load[2]} (threaded builds)`, ours: load[1], theirs: load[2] },
+  { big: thumb[1], what: "for a 320 px JPEG thumbnail in the browser", detail: `ffmpeg.wasm: ${thumb[2]}`, ours: thumb[1], theirs: thumb[2] },
+  { big: vp9[1], what: "VP9 + Opus encode of a 5 s 720p clip in the browser", detail: `ffmpeg.wasm: ${vp9[2].replace(/[¹²]/g, "")}`, ours: vp9[1], theirs: vp9[2] },
+].map((s) => {
+  const a = ms(s.ours), b = ms(s.theirs);
+  return { ...s, bar: Number.isFinite(a) && Number.isFinite(b) && b > 0 ? Math.max(2, (a / b) * 100) : null };
+});
 ---
-<div class="ffb-stats not-content">
+<div class="mx-stats not-content">
   {stats.map((s) => (
-    <div class="ffb-stat">
-      <div class="big ffb-gradient-text">{s.big}</div>
+    <div class="mx-stat">
+      <div class="big mx-gradient-text">{s.big}</div>
       <div class="what">{s.what}</div>
       <div class="detail">{s.detail}</div>
+      {s.bar !== null && (
+        <div class="vs" aria-hidden="true">
+          <span class="ours" style={`width:${s.bar.toFixed(1)}%`} />
+          <span class="theirs" style="width:100%" />
+        </div>
+      )}
     </div>
   ))}
 </div>

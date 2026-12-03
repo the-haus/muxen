@@ -1,0 +1,280 @@
+---
+// The home page's media motif: a clip on a timeline. A strip of frames (thumbnails()),
+// its audio as a waveform (waveform()), and the amber playhead sweeping across both.
+// Plain HTML and CSS: no script, and with reduced motion it rests mid-clip.
+
+// A deterministic, speech-and-music-like envelope.
+const BARS = 112;
+let seed = 7;
+const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+const bars = Array.from({ length: BARS }, (_, i) => {
+  const t = i / BARS;
+  const env = 0.35 + 0.65 * Math.abs(Math.sin(t * Math.PI * 2.2 + 0.4)) * (0.7 + 0.3 * Math.sin(t * 17));
+  const beat = i % 8 === 0 ? 0.22 : 0;
+  return Math.min(1, Math.max(0.08, env * (0.55 + 0.45 * rand()) + beat));
+});
+
+// Six frames of an imagined clip: sky, sun and two hills drift as the shot moves.
+const FRAMES = [
+  { sky: ["#0d3b4f", "#1fa4f0"], sun: [22, 38], hill: "#0b5e4a", hill2: "#2df0b0" },
+  { sky: ["#0f4357", "#28b3e8"], sun: [36, 34], hill: "#0b5e4a", hill2: "#1ed7a0" },
+  { sky: ["#15485a", "#53c4e0"], sun: [50, 30], hill: "#0e6a54", hill2: "#14c9c2" },
+  { sky: ["#3a3f55", "#f7a64a"], sun: [62, 36], hill: "#2a3b45", hill2: "#ffb547" },
+  { sky: ["#2a2440", "#f08a4b"], sun: [74, 46], hill: "#1f2c36", hill2: "#e88a3a" },
+  { sky: ["#0a1a2a", "#1d4f73"], sun: [84, 58], hill: "#0a1d26", hill2: "#14c9c2" },
+];
+---
+<figure class="mx-motif" aria-label="A clip on a timeline: frames, its waveform and a playhead">
+  <div class="mx-motif-bar" aria-hidden="true">
+    <span class="file"><i></i> clip.mov</span>
+    <span class="meta">1920×1080 · h264 + aac</span>
+    <span class="arrow">→</span>
+    <span class="file out">out.webm</span>
+  </div>
+
+  <div class="mx-motif-stage" aria-hidden="true">
+    <div class="frames">
+      {FRAMES.map((f, i) => (
+        <div
+          class="frame"
+          style={`--s0:${f.sky[0]};--s1:${f.sky[1]};--sx:${f.sun[0]}%;--sy:${f.sun[1]}%;--h1:${f.hill};--h2:${f.hill2};--i:${i}`}
+        >
+          <span class="tc">{`00:0${i}`}</span>
+        </div>
+      ))}
+    </div>
+
+    <div class="wave">
+      <div class="bars base">{bars.map((h) => <i style={`--h:${h.toFixed(3)}`} />)}</div>
+      <div class="bars lit">{bars.map((h) => <i style={`--h:${h.toFixed(3)}`} />)}</div>
+    </div>
+
+    <div class="track"><div class="playhead"><span class="knob"></span></div></div>
+  </div>
+
+  <figcaption class="mx-motif-calls" aria-hidden="true">
+    <code><b>probe</b>()</code>
+    <code><b>thumbnails</b>()</code>
+    <code><b>waveform</b>()</code>
+    <code><b>transcode</b>()</code>
+  </figcaption>
+</figure>
+
+<style>
+  .mx-motif {
+    --dur: 9s;
+    position: relative;
+    margin: 0;
+    border: 1px solid var(--mx-border-strong);
+    border-radius: 1.25rem;
+    background:
+      linear-gradient(180deg, rgb(255 255 255 / 0.03), transparent 40%),
+      var(--mx-bg-raised);
+    box-shadow:
+      var(--mx-shadow-lg),
+      0 0 0 6px rgb(45 240 176 / calc(0.035 * var(--mx-glow)));
+    overflow: hidden;
+  }
+  .mx-motif-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.7rem 1rem;
+    border-bottom: 1px solid var(--mx-border);
+    font-family: var(--__sl-font-mono);
+    font-size: 0.75rem;
+    color: var(--mx-muted);
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .file {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.15rem 0.55rem;
+    border-radius: 0.45rem;
+    background: var(--mx-surface-2);
+    color: var(--mx-fg);
+    border: 1px solid var(--mx-border);
+  }
+  .file i {
+    width: 0.45rem;
+    height: 0.45rem;
+    border-radius: 999px;
+    background: #ff5f57;
+    box-shadow: 0 0 0 3px rgb(255 95 87 / 0.16);
+    animation: rec 1.6s ease-in-out infinite;
+  }
+  .file.out {
+    color: var(--mx-accent);
+    border-color: var(--mx-accent-border);
+    background: var(--mx-accent-bg);
+  }
+  .arrow {
+    color: var(--mx-faint);
+  }
+  @media (max-width: 34rem) {
+    .meta {
+      display: none;
+    }
+  }
+
+  .mx-motif-stage {
+    position: relative;
+    padding: 1rem 1rem 1.1rem;
+    display: grid;
+    gap: 0.9rem;
+  }
+  .frames {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 0.45rem;
+  }
+  .frame {
+    position: relative;
+    aspect-ratio: 16 / 10;
+    border-radius: 0.5rem;
+    overflow: hidden;
+    background:
+      radial-gradient(circle at var(--sx) var(--sy), #fff6 0 5%, #ffd58a55 6% 11%, transparent 12%),
+      radial-gradient(120% 70% at 20% 118%, var(--h1) 0 55%, transparent 56%),
+      radial-gradient(110% 60% at 85% 125%, var(--h2) 0 50%, transparent 51%),
+      linear-gradient(180deg, var(--s0), var(--s1));
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+    transform-origin: 50% 100%;
+    animation: frame-in var(--dur) linear infinite;
+    animation-delay: calc(var(--i) * var(--dur) / 6 - var(--dur));
+  }
+  .frame .tc {
+    position: absolute;
+    left: 0.3rem;
+    bottom: 0.2rem;
+    font-family: var(--__sl-font-mono);
+    font-size: 0.55rem;
+    color: #fffc;
+    text-shadow: 0 1px 2px #0008;
+  }
+  @media (max-width: 34rem) {
+    .frames {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    .frame:nth-child(n + 5) {
+      display: none;
+    }
+    .frame .tc {
+      display: none;
+    }
+  }
+
+  .wave {
+    position: relative;
+    height: clamp(3.5rem, 9vw, 5.5rem);
+  }
+  .bars {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .bars i {
+    flex: 1;
+    min-width: 1px;
+    height: calc(var(--h) * 100%);
+    border-radius: 2px;
+  }
+  .base i {
+    background: var(--mx-border-strong);
+  }
+  .lit i {
+    background: linear-gradient(180deg, var(--mx-mint), var(--mx-sky));
+  }
+  .lit {
+    clip-path: inset(0 100% 0 0);
+    animation: reveal var(--dur) linear infinite;
+  }
+
+  .track {
+    position: absolute;
+    inset: 0.55rem 1rem 0.55rem;
+    pointer-events: none;
+  }
+  .playhead {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 100%;
+    animation: sweep var(--dur) linear infinite;
+  }
+  .playhead::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0.5rem;
+    bottom: 0;
+    width: 2px;
+    margin-left: -1px;
+    background: var(--mx-amber);
+    box-shadow: 0 0 12px rgb(255 181 71 / 0.7);
+    border-radius: 2px;
+  }
+  .knob {
+    position: absolute;
+    left: -0.4rem;
+    top: 0;
+    width: 0.8rem;
+    height: 0.8rem;
+    border-radius: 999px;
+    background: var(--mx-amber);
+    box-shadow:
+      0 0 0 3px rgb(255 181 71 / 0.25),
+      0 0 16px rgb(255 181 71 / 0.6);
+  }
+
+  .mx-motif-calls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    padding: 0.75rem 1rem 0.9rem;
+    border-top: 1px solid var(--mx-border);
+    background: var(--mx-surface);
+  }
+  .mx-motif-calls code {
+    font-family: var(--__sl-font-mono);
+    font-size: 0.75rem;
+    padding: 0.2rem 0.55rem;
+    border-radius: 0.45rem;
+    background: var(--mx-bg);
+    border: 1px solid var(--mx-border);
+    color: var(--mx-muted);
+  }
+  .mx-motif-calls b {
+    font-weight: 600;
+    color: var(--mx-accent);
+  }
+
+  @keyframes sweep {
+    from { transform: translateX(0); }
+    to { transform: translateX(100%); }
+  }
+  @keyframes reveal {
+    from { clip-path: inset(0 100% 0 0); }
+    to { clip-path: inset(0 0 0 0); }
+  }
+  @keyframes frame-in {
+    0%, 14% { filter: none; }
+    3% { filter: brightness(1.25) saturate(1.15); }
+  }
+  @keyframes rec {
+    50% { opacity: 0.35; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .playhead,
+    .lit,
+    .frame,
+    .file i {
+      animation: none !important;
+    }
+    .playhead { transform: translateX(62%); }
+    .lit { clip-path: inset(0 38% 0 0); }
+  }
+</style>

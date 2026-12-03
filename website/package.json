@@ -1,0 +1,35 @@
+{
+  "name": "@ffmpeg-bindings/website",
+  "private": true,
+  "type": "module",
+  "description": "The ffmpeg-bindings documentation site (Astro Starlight).",
+  "scripts": {
+    "dev": "astro dev --port 4400",
+    "build": "astro build && node scripts/rebase.mjs",
+    "preview": "astro preview --port 4401",
+    "check": "node scripts/check.mjs",
+    "e2e": "node scripts/e2e.mjs",
+    "screenshots": "node scripts/screenshots.mjs"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "0.43.2",
+    "@ffmpeg-bindings/shared": "workspace:*",
+    "@ffmpeg-bindings/wasm": "workspace:*",
+    "astro": "7.4.14",
+    "coi-serviceworker": "0.1.7",
+    "sharp": "0.35.6",
+    "starlight-links-validator": "0.27.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "playwright": "1.65.2",
+    "typescript": "6.0.3",
+    "vite": "^8.0.0",
+    "expo-file-system": "~58.0.16",
+    "expo": "~58.1.1",
+    "react": "19.3.0",
+    "@types/react": "~19.3.0",
+    "react-native": "0.88.1",
+    "react-native-nitro-modules": "0.37.2"
+  }
+}

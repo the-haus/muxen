@@ -1,0 +1,22 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "types": [],
+    "paths": {
+      "@ffmpeg-bindings/ffmpeg": [
+        "../../../packages/ffmpeg/src/react-native.ts"
+      ],
+      "@ffmpeg-bindings/shared": [
+        "../../../packages/shared/src/index.ts"
+      ],
+      "@ffmpeg-bindings/react-native": [
+        "../../../packages/react-native/src/index.ts"
+      ]
+    }
+  },
+  "include": [
+    "rn",
+    "globals.d.ts"
+  ]
+}

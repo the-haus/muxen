@@ -1,0 +1,179 @@
+---
+title: FAQ and troubleshooting
+description: Answers to common questions about platforms, bundle size, threads, inputs, codecs and errors, and fixes for the usual problems.
+---
+
+import { Aside } from "@astrojs/starlight/components";
+import Snippet from "../../components/Snippet.astro";
+
+## General
+
+### Do I need an `ffmpeg` binary?
+
+No. FFmpeg is compiled into each engine: a Node-API addon for Node.js, WebAssembly
+modules for browsers, static libraries for React Native. Nothing is spawned, and there's
+no command line and no temporary files.
+
+### Which platforms are built?
+
+Built and passing the conformance suite:
+
+| Engine | Platforms |
+| --- | --- |
+| Node.js 20+ | macOS arm64; Linux x64 and arm64 (glibc); Linux arm64 (musl) |
+| WebAssembly | Chromium, Firefox and WebKit, threaded and not; also under Node.js |
+| React Native | iOS (15.1+) and Android (API 24+) |
+
+Windows isn't built yet. The same conformance suite
+(`conformance/suite.ts`, 37 tests over 21 media fixtures) runs against every engine.
+
+### Which package do I install?
+
+`@ffmpeg-bindings/ffmpeg` plus the engine for your platform; `@ffmpeg-bindings/ffmpeg`
+picks the engine through export conditions. Or depend on the engine package directly:
+they all export the same API. See [Getting started](/start/).
+
+### How big is it?
+
+The WebAssembly modules are ~4.9 MB gzipped each. A page loads only the one it uses
+(threaded or single-threaded), and only when the first job starts or you call
+[`preload()`](/reference/engines/#preload).
+
+### Does it work in Deno or Bun?
+
+The `@ffmpeg-bindings/ffmpeg` package has a `deno` export condition that resolves to
+the browser (WebAssembly) build. Neither runtime is part of the tested platforms above.
+
+### Is it ESM or CommonJS?
+
+In Node.js, both:
+
+<Snippet file="node/faq-cjs.ts" />
+
+The browser package is ESM.
+
+## Browsers
+
+### `SharedArrayBuffer is not defined`, or threads are off
+
+The page isn't cross-origin isolated, so the single-threaded build runs (the API and
+results are the same, video is slower). Send the COOP/COEP headers, or use
+coi-serviceworker on static hosts: [Browser threads and isolation](/guides/browser-threads/).
+Check with `crossOriginIsolated` and [`capabilities()`](/reference/capabilities/#capabilities)`.threads`.
+
+### The worker or the `.wasm` file 404s
+
+Your bundler didn't follow `new URL("…", import.meta.url)`, or the files are served from
+elsewhere. Copy `node_modules/@ffmpeg-bindings/wasm/wasm/*` to where you serve them and
+call [`configure({ wasmBase })`](/reference/engines/#configure) before the first job.
+With Vite, exclude the packages from `optimizeDeps` and set `worker.format: "es"`
+([recipe](/guides/browser-threads/#recipes)).
+
+### A URL input fails with an `IoError`
+
+The engine fetches URLs with `fetch`: a server on another origin must allow yours (CORS).
+It's read by range when the server answers range requests; otherwise it's downloaded
+whole first. An HTTP error status rejects with an [`IoError`](/reference/errors/#ioerror).
+
+### Server-side rendering (Next.js and similar)
+
+The browser engine runs in Web Workers. Import it in client code only, for example with
+a dynamic import inside an event handler or effect:
+
+<Snippet file="web/faq-ssr.ts" />
+
+### How much memory does it use?
+
+A `File` or `Blob` is read in slices, so a 4 GB video costs a few megabytes. Browsers cap
+a page's WebAssembly memory at 4 GB, some mobile browsers well below; memory grows as a
+job needs it and is reused by the next. Write large outputs to an OPFS file handle
+instead of memory, and set `limits` for untrusted uploads.
+
+## React Native
+
+### Does it run in Expo Go?
+
+No. It works with a development build (`npx expo prebuild`, or EAS Build), with no config
+plugin.
+
+### `content:// URIs can't be opened by path`
+
+Android picker results are `content://` URIs. Copy the file to the cache directory first
+and pass the copy's `file://` URI: [React Native specifics](/guides/react-native/#content-uris).
+
+### The hardware encoder isn't used
+
+The iOS simulator and the Android emulator have no hardware encoders, so encoding falls
+back to software there. `result.video.hardware` says which was used. With
+`hardware: "require"`, a job fails instead of falling back.
+
+## Codecs and output
+
+### `UnsupportedError`: no encoder, decoder or filter
+
+This build can't do it. Ask the build what it has:
+
+<Snippet file="common/faq-capabilities.ts" />
+
+To add codecs, make your own build with another profile ([Building from source](/building/)).
+
+### Which H.264 encoder runs?
+
+VideoToolbox on macOS and iOS, MediaCodec on Android, OpenH264 where no hardware encoder
+exists (the browser, simulators and emulators). `result.video.encoder` names the one used. H.264, HEVC and AAC are patent-encumbered in some
+countries; see [Licensing](/licensing/#patents).
+
+### My MP4 doesn't start playing until it's downloaded
+
+Its index is at the end. MP4/MOV written to a path or to memory get it up front
+(`faststart`, on by default). [`remux`](/reference/transcode/#remux) fixes an existing file
+without re-encoding.
+
+### Why is my streamed MP4 fragmented?
+
+A sink or stream that can't seek gets fragmented MP4, which every player and MSE accept.
+Give the sink a `seek` method, write to a path, or use an OPFS handle in the browser for
+a regular MP4 ([`ByteSink`](/reference/io/#bytesink)).
+
+### The output is upright but the input was sideways
+
+That's on purpose: the rotation phones record in metadata is applied (`autoRotate`,
+default true). Set `autoRotate: false` to keep the coded orientation.
+
+### Can I get a GPL build with x264?
+
+The default build has no GPL code. `node build/build.mjs <target> --license gpl` adds
+`--enable-gpl`, which turns on FFmpeg's GPL-only filters; anything shipping that build is
+GPL. See [Building from source](/building/#a-gpl-build).
+
+## Node.js
+
+### Using my own build of the addon
+
+The binary comes from an optional dependency for your platform
+(`@ffmpeg-bindings/node-<platform>-<arch>`). Set `FFMPEG_BINDINGS_ADDON` to the path of
+your own build to use it instead.
+
+### Does a long encode block the event loop?
+
+No. Every job runs on its own thread, never the libuv pool; the event loop only receives
+progress, log lines and the result.
+
+## Errors
+
+### What do the error codes mean?
+
+Every rejection is an [`FFmpegError`](/reference/errors/#ffmpegerror) with a stable `code`
+and a class per code; `error.log` carries FFmpeg's last warning and error lines. The
+guide [Progress, cancelling, errors](/guides/progress-errors/) explains when each occurs.
+
+### Reporting a bug
+
+An [`InternalError`](/reference/errors/#internalerror) is a bug, or an FFmpeg failure with
+no better category. Please report it with the message, `error.log`,
+`(await capabilities()).build` and, if you can share it, the input file.
+
+<Aside type="tip">
+  The [playground](/playground/) runs the real browser engine on your own file: a quick
+  way to see whether a file probes and converts.
+</Aside>

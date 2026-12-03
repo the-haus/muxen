@@ -1,0 +1,47 @@
+---
+title: capabilities, canEncode, canDecode
+description: "What this build and device can do: decoders, encoders (hardware ones included), containers, filters, threads and WebCodecs."
+---
+import TypeTable from "../../../components/TypeTable.astro";
+import ApiFn from "../../../components/ApiFn.astro";
+import Snippet from "../../../components/Snippet.astro";
+import { Aside } from "@astrojs/starlight/components";
+
+<Snippet file="common/ref-capabilities.ts" />
+
+## Functions
+
+### capabilities
+
+<ApiFn name="capabilities" />
+
+The first call asks the engine (in the browser that starts a worker); later calls return the same object.
+
+### canEncode
+
+<ApiFn name="canEncode" />
+
+Matches an encoder's name (`"libopenh264"`) or the codec it encodes (`"h264"`). `"h265"` and `"avc"` are read as
+`"hevc"` and `"h264"`, `"jpeg"`/`"jpg"` as `"mjpeg"`. Case doesn't matter.
+
+### canDecode
+
+<ApiFn name="canDecode" />
+
+## Types
+
+### Capabilities
+
+<TypeTable name="Capabilities" />
+
+### CodecInfo
+
+<TypeTable name="CodecInfo" />
+
+### FormatInfo
+
+<TypeTable name="FormatInfo" />
+
+### EngineName
+
+<TypeTable name="EngineName" />

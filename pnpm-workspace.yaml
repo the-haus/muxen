@@ -3,6 +3,7 @@ packages:
   - examples/*
   - bench
   - bench/web
+  - website
 
 allowBuilds:
   esbuild: true

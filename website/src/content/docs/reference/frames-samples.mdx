@@ -1,0 +1,56 @@
+---
+title: frames, samples
+description: "frames(input, options) and samples(input, options): decoded video frames and PCM audio as async iterators."
+---
+import TypeTable from "../../../components/TypeTable.astro";
+import ApiFn from "../../../components/ApiFn.astro";
+import Snippet from "../../../components/Snippet.astro";
+import { Aside } from "@astrojs/starlight/components";
+
+Both return a [`MediaReader`](#mediareader) at once, synchronously; the input is opened on the first `next()` or
+`info()`. Breaking out of `for await` closes the reader and frees the decoder. See
+[Frames and samples](/guides/frames-samples/) for canvas, machine-learning and Web Audio examples.
+
+## Functions
+
+### frames
+
+<ApiFn name="frames" />
+
+<Snippet file="common/ref-frames.ts" region="frames" />
+
+### samples
+
+<ApiFn name="samples" />
+
+<Snippet file="common/ref-frames.ts" region="samples" />
+
+## Types
+
+### MediaReader
+
+<TypeTable name="MediaReader" />
+
+### FramesOptions
+
+<TypeTable name="FramesOptions" />
+
+### VideoFrame
+
+<TypeTable name="VideoFrame" />
+
+### FramesInfo
+
+<TypeTable name="FramesInfo" />
+
+### SamplesOptions
+
+<TypeTable name="SamplesOptions" />
+
+### AudioChunk
+
+<TypeTable name="AudioChunk" />
+
+### SamplesInfo
+
+<TypeTable name="SamplesInfo" />

@@ -1,0 +1,310 @@
+/* ffmpeg-bindings theme: a teal-green accent over Starlight's neutral greys. */
+
+:root {
+  --sl-color-accent-low: #0b2e25;
+  --sl-color-accent: #1aa874;
+  --sl-color-accent-high: #a6f0cf;
+  --sl-color-white: #ffffff;
+  --sl-color-gray-1: #eceef2;
+  --sl-color-gray-2: #c4c8d2;
+  --sl-color-gray-3: #8d93a3;
+  --sl-color-gray-4: #5a6070;
+  --sl-color-gray-5: #383d4a;
+  --sl-color-gray-6: #23272f;
+  --sl-color-black: #16191f;
+
+  --ffb-grad: linear-gradient(135deg, #14b87a 0%, #0f8fb8 100%);
+  --ffb-card-bg: color-mix(in srgb, var(--sl-color-gray-6) 70%, transparent);
+  --ffb-border: var(--sl-color-gray-5);
+  --ffb-good: #2fd08a;
+  --sl-content-width: 50rem;
+}
+
+:root[data-theme="light"] {
+  --sl-color-accent-low: #d4f5e6;
+  --sl-color-accent: #0c7c55;
+  --sl-color-accent-high: #064d35;
+  --sl-color-white: #16191f;
+  --sl-color-gray-1: #23272f;
+  --sl-color-gray-2: #383d4a;
+  --sl-color-gray-3: #5a6070;
+  --sl-color-gray-4: #8d93a3;
+  --sl-color-gray-5: #c4c8d2;
+  --sl-color-gray-6: #eceef2;
+  --sl-color-gray-7: #f6f7f9;
+  --sl-color-black: #ffffff;
+
+  --ffb-card-bg: #f6f7f9;
+  --ffb-border: #dfe2e8;
+  --ffb-good: #0c7c55;
+}
+
+/* Headings and hero */
+.hero h1,
+.ffb-gradient-text {
+  background: var(--ffb-grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.hero {
+  padding-bottom: 1.5rem;
+}
+
+.sl-markdown-content table {
+  font-size: 0.9em;
+}
+.sl-markdown-content table code {
+  white-space: nowrap;
+}
+.sl-markdown-content td.num,
+.sl-markdown-content th.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* API tables (TypeTable) */
+.ffb-api {
+  margin-top: 1rem;
+  border: 1px solid var(--ffb-border);
+  border-radius: 0.6rem;
+  overflow: hidden;
+}
+.ffb-api + .ffb-api {
+  margin-top: 1.25rem;
+}
+.ffb-api-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: baseline;
+  padding: 0.6rem 0.9rem;
+  background: var(--ffb-card-bg);
+  border-bottom: 1px solid var(--ffb-border);
+}
+.ffb-api-head .kind {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--sl-color-gray-3);
+}
+.ffb-api-head .name {
+  font-family: var(--__sl-font-mono);
+  font-weight: 600;
+  color: var(--sl-color-white);
+}
+.ffb-api-head .extends {
+  font-size: 0.85rem;
+  color: var(--sl-color-gray-3);
+}
+.ffb-api-doc {
+  padding: 0.6rem 0.9rem 0;
+}
+.ffb-api-doc p {
+  margin: 0 0 0.6rem;
+}
+.ffb-api-doc pre {
+  font-size: 0.82rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: 0.4rem;
+  background: var(--ffb-card-bg);
+  overflow-x: auto;
+}
+.ffb-api-alias {
+  padding: 0.5rem 0.9rem 0.8rem;
+  font-family: var(--__sl-font-mono);
+  font-size: 0.82rem;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+.ffb-api .sl-markdown-content,
+.ffb-api dl {
+  margin: 0;
+}
+.ffb-fields {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ffb-field {
+  padding: 0.6rem 0.9rem;
+  border-top: 1px solid var(--ffb-border);
+  margin: 0 !important;
+}
+.ffb-field:first-child {
+  border-top: none;
+}
+.ffb-field-sig {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.6rem;
+  align-items: baseline;
+  font-family: var(--__sl-font-mono);
+  font-size: 0.84rem;
+}
+.ffb-field-sig .fname {
+  font-weight: 600;
+  color: var(--sl-color-white);
+}
+.ffb-field-sig .ftype {
+  color: var(--sl-color-gray-2);
+  word-break: break-word;
+}
+.ffb-field-sig .ftype a {
+  color: var(--sl-color-accent-high);
+}
+:root[data-theme="light"] .ffb-field-sig .ftype a {
+  color: var(--sl-color-accent);
+}
+.ffb-pill {
+  font-family: var(--__sl-font);
+  font-size: 0.7rem;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--ffb-border);
+  color: var(--sl-color-gray-3);
+}
+.ffb-pill.req {
+  border-color: var(--sl-color-accent);
+  color: var(--sl-color-accent-high);
+}
+:root[data-theme="light"] .ffb-pill.req {
+  color: var(--sl-color-accent);
+}
+.ffb-pill.def {
+  border-color: transparent;
+  background: var(--sl-color-accent-low);
+  color: var(--sl-color-accent-high);
+  font-family: var(--__sl-font-mono);
+}
+.ffb-field-doc {
+  margin: 0.3rem 0 0 !important;
+  font-size: 0.92rem;
+  color: var(--sl-color-gray-2);
+}
+.ffb-field-doc p {
+  margin: 0 0 0.3rem;
+}
+.ffb-field-doc ul {
+  margin: 0.2rem 0;
+}
+
+/* Home page */
+.ffb-engines {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 1rem;
+  margin: 1.5rem 0;
+}
+.ffb-engine {
+  border: 1px solid var(--ffb-border);
+  border-radius: 0.8rem;
+  padding: 1rem 1.1rem;
+  background: var(--ffb-card-bg);
+}
+.ffb-engine h3 {
+  margin: 0 0 0.25rem;
+  font-size: 1.05rem;
+}
+.ffb-engine p {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--sl-color-gray-2);
+}
+.ffb-engine code {
+  font-size: 0.8rem;
+}
+
+.ffb-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1rem;
+  margin: 1.5rem 0 0.5rem;
+}
+.ffb-stat {
+  border: 1px solid var(--ffb-border);
+  border-radius: 0.8rem;
+  padding: 1rem 1.1rem;
+  background: var(--ffb-card-bg);
+  margin: 0 !important;
+}
+.ffb-stat .big {
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.ffb-stat .what {
+  font-size: 0.9rem;
+  color: var(--sl-color-white);
+  margin-top: 0.3rem;
+}
+.ffb-stat .detail {
+  font-size: 0.8rem;
+  color: var(--sl-color-gray-3);
+  margin-top: 0.2rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.ffb-bar {
+  display: grid;
+  grid-template-columns: 9rem 1fr;
+  gap: 0.25rem 0.75rem;
+  align-items: center;
+  font-size: 0.85rem;
+}
+.ffb-bar .track {
+  height: 0.7rem;
+  border-radius: 999px;
+  background: var(--sl-color-gray-6);
+  overflow: hidden;
+}
+.ffb-bar .fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--ffb-grad);
+}
+.ffb-bar .fill.cli {
+  background: var(--sl-color-gray-4);
+}
+
+.ffb-footnote {
+  font-size: 0.85rem;
+  color: var(--sl-color-gray-3);
+}
+
+.ffb-api a,
+.ffb-index a {
+  color: var(--sl-color-text-accent);
+}
+.ffb-api-head code.name {
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--sl-color-white);
+  background: none;
+  padding: 0;
+  word-break: break-word;
+}
+
+/* Home */
+.ffb-hero-art {
+  width: min(22rem, 80vw);
+  height: auto;
+}
+.ffb-sub {
+  text-align: center;
+  font-size: 0.85rem;
+  color: var(--sl-color-gray-3);
+  margin-top: -1rem !important;
+}
+.ffb-engine a {
+  color: var(--sl-color-text-accent);
+}
+.ffb-engines > *,
+.ffb-stats > * {
+  margin: 0 !important;
+}
+@media (max-width: 50rem) {
+  .ffb-stats { grid-template-columns: repeat(2, 1fr); }
+}

@@ -1,0 +1,65 @@
+---
+title: React Native and Expo
+description: "Install the React Native engine (a Nitro module), run a first transcode on iOS or Android, and check the requirements."
+---
+import { Aside, Steps, Tabs, TabItem } from "@astrojs/starlight/components";
+import Snippet from "../../../components/Snippet.astro";
+
+The React Native engine is a [Nitro module](https://nitro.margelo.com): calls go straight to C++ through JSI, without
+the bridge. Every job runs on its own C++ thread; the JS thread only starts it and receives the result. H.264 and HEVC
+go through VideoToolbox on iOS and MediaCodec on Android, with a software fallback.
+
+## Install
+
+<Tabs syncKey="rn">
+  <TabItem label="React Native CLI">
+```bash
+npm install @ffmpeg-bindings/ffmpeg @ffmpeg-bindings/react-native react-native-nitro-modules
+cd ios && pod install
+```
+  </TabItem>
+  <TabItem label="Expo">
+```bash
+npx expo install @ffmpeg-bindings/ffmpeg @ffmpeg-bindings/react-native react-native-nitro-modules
+npx expo prebuild        # or build with EAS Build
+npx expo run:ios         # or run:android
+```
+It needs a development build. No config plugin is needed; it doesn't run in Expo Go.
+  </TabItem>
+</Tabs>
+
+## A first job
+
+<Snippet file="rn/start-first.tsx" title="Compress.tsx" />
+
+<Steps>
+1. `probe` reads the file in place: pass a `file://` URI, an absolute path or an `http(s)` URL.
+2. `transcode` writes `upload.mp4` in the cache directory (`expo-file-system`'s `File` and `Paths`); MP4 gets its index
+   up front. Without `output`, the bytes come back in `result.data`.
+3. `result.video.hardware` says whether VideoToolbox or MediaCodec did the work.
+</Steps>
+
+<Aside type="caution" title="content:// URIs">
+Android picker results are often `content://` URIs, which FFmpeg can't open by path: the engine rejects them with an
+`InvalidArgumentError`. Copy the file to the cache directory first, or pass its bytes. See
+[React Native specifics](/guides/react-native/).
+</Aside>
+
+## Requirements
+
+| | Minimum |
+| --- | --- |
+| iOS | 15.1 |
+| Android | API 24 |
+| React Native | 0.78 (new architecture) |
+| `react-native-nitro-modules` | 0.37.2 |
+| Expo | a development build (`expo prebuild` or EAS Build); not Expo Go |
+
+The package ships prebuilt static libraries (an XCFramework for iOS, per-ABI libraries for Android: arm64, armv7,
+x86_64, x86). Hardware encoders don't exist in the iOS simulator or the Android emulator; there you get software
+encoding.
+
+## Next
+
+- [React Native specifics](/guides/react-native/): inputs, large files, hardware encoders, showing thumbnails.
+- [Licensing](/licensing/): linking FFmpeg statically into an app under the LGPL.

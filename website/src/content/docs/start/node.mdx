@@ -1,0 +1,87 @@
+---
+title: Node.js
+description: "Install ffmpeg-bindings for Node.js, probe and transcode a first file, and check the requirements."
+---
+import { Aside, Steps, Tabs, TabItem } from "@astrojs/starlight/components";
+import Snippet from "../../../components/Snippet.astro";
+
+The Node.js engine is a native addon (Node-API) with FFmpeg 9.1 inside. It runs in-process: no `ffmpeg` binary, no
+child processes. Every job runs on its own native thread, never the libuv pool, and on macOS H.264 and HEVC are
+encoded with VideoToolbox.
+
+## Install
+
+<Tabs syncKey="pm">
+  <TabItem label="npm">
+```bash
+npm install @ffmpeg-bindings/ffmpeg @ffmpeg-bindings/node
+```
+  </TabItem>
+  <TabItem label="pnpm">
+```bash
+pnpm add @ffmpeg-bindings/ffmpeg @ffmpeg-bindings/node
+```
+  </TabItem>
+  <TabItem label="yarn">
+```bash
+yarn add @ffmpeg-bindings/ffmpeg @ffmpeg-bindings/node
+```
+  </TabItem>
+</Tabs>
+
+`@ffmpeg-bindings/ffmpeg` resolves to the Node.js engine under Node; installing only `@ffmpeg-bindings/node` and
+importing from it works the same. The addon for your platform arrives as an optional dependency,
+`@ffmpeg-bindings/node-<platform>-<arch>`.
+
+## A first job
+
+<Snippet file="node/start-first.ts" title="first.ts" />
+
+What happened:
+
+<Steps>
+1. `probe` read the file's header and described its container and streams. A probe takes about 2 ms.
+2. `transcode` decoded, rotated upright (phones record rotation in metadata), scaled so neither side exceeds 1280 px,
+   and encoded H.264, with VideoToolbox on macOS. The audio was copied if MP4 can hold it as it is, else encoded to AAC.
+   The file's index was moved to the front so playback can start before a download ends.
+3. `thumbnail` took a frame at 1 s, scaled to 480 px wide, as WebP, and returned the bytes.
+</Steps>
+
+### CommonJS
+
+The package ships ESM and CommonJS.
+
+<Snippet file="node/start-cjs.cjs" title="first.cjs" />
+
+### A batch script
+
+Jobs run on native threads, so several at once use several cores:
+
+<Snippet file="node/start-batch.ts" title="web-ready.ts" />
+
+## Inputs and outputs in Node.js
+
+Inputs: paths, `file:` and `http(s):` URLs (read by range), bytes (`Uint8Array`, `ArrayBuffer`, `Buffer`), Node.js
+`Readable` streams and async iterables, web `ReadableStream`s, `Blob`s and your own
+[random-access reader](/reference/io/#randomaccesssource). Outputs: a path, memory (`result.data`), or a `Writable`,
+written with backpressure. Details: [Inputs and outputs](/guides/inputs-outputs/).
+
+## Requirements
+
+| | |
+| --- | --- |
+| Node.js | 20 or later; ESM and CommonJS |
+| Built and passing the conformance suite | macOS arm64; Linux x64 and arm64 (glibc); Linux arm64 (musl) |
+| Not built yet | Windows |
+| Hardware encoding | VideoToolbox on macOS (H.264, HEVC); software elsewhere |
+
+<Aside title="Your own build">
+Set `FFMPEG_BINDINGS_ADDON` to the path of an addon you built, to use it instead of the prebuilt one: a different
+codec set, a GPL build or a platform without a prebuilt package. See [Building from source](/building/).
+</Aside>
+
+## Next
+
+- [Transcoding](/guides/transcoding/): codecs, quality, sizes, hardware, presets, trimming and joining.
+- [Untrusted uploads](/guides/untrusted-uploads/): limits and a server-side upload handler.
+- [API reference](/reference/).

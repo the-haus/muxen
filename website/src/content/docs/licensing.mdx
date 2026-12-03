@@ -1,0 +1,79 @@
+---
+title: Licensing
+description: ffmpeg-bindings is LGPL-2.1-or-later, like the FFmpeg it contains. What that means on Node.js, in the browser and in React Native apps, the codec libraries' licences, and patents.
+---
+
+import { Aside } from "@astrojs/starlight/components";
+
+The packages ship FFmpeg built under the **LGPL 2.1 (or later)**, and so are LGPL
+themselves (`LGPL-2.1-or-later`).
+
+<Aside type="caution">
+  This page is a summary to help you find your way, not legal advice.
+</Aside>
+
+## What it means for you
+
+| You… | What the LGPL asks |
+| --- | --- |
+| use it in your app, closed source included | nothing more on Node.js and in the browser: FFmpeg is loaded as a separate, replaceable module |
+| ship it in a React Native app | make relinking possible (below) |
+| change FFmpeg or these bindings and distribute that | publish your changes to them under the LGPL |
+
+### Node.js and the browser
+
+FFmpeg is loaded as a separate, replaceable module: the `.node` file in Node.js, the
+`.wasm` file in the browser. That is what the LGPL asks of an application using an
+LGPL library, so using it is fine, closed source included.
+
+### React Native
+
+React Native links FFmpeg **statically** into your app binary. To honour the LGPL,
+make it possible for a user to relink: offer your app's object files on request, or ask
+for an LGPL-compatible build of your own. This is what every app shipping FFmpeg
+statically does; the App Store does not prevent it.
+
+### Changing FFmpeg or the bindings
+
+If you modify FFmpeg or these bindings and distribute the result, publish your changes
+to them under the LGPL. Your own application code stays yours.
+
+## The codecs in the default build
+
+| Library | Use | License |
+| --- | --- | --- |
+| FFmpeg 9.1 | everything | LGPL 2.1+ |
+| openh264 | H.264 encoding where no hardware encoder exists | BSD 2-clause (Cisco) |
+| libvpx | VP8 / VP9 | BSD 3-clause |
+| dav1d | AV1 decoding | BSD 2-clause |
+| libopus | Opus | BSD 3-clause |
+| libwebp | WebP | BSD 3-clause |
+| LAME | MP3 encoding | LGPL 2+ |
+
+No GPL code is in the default build: no x264, no x265. On macOS, iOS and Android the
+hardware encoders (VideoToolbox, MediaCodec) make H.264 and HEVC without them.
+
+`capabilities().license` reports the licence of the FFmpeg you're running
+(`"LGPL version 2.1 or later"` for the default build), and `capabilities().build`
+records how it was built.
+
+## Patents
+
+H.264, HEVC and AAC are patent-encumbered in some countries.
+
+- **Hardware encoders** (VideoToolbox, MediaCodec) are licensed through the device.
+- **Software H.264** comes from openh264. Its source build, which these packages use, does
+  not carry Cisco's patent licence: only Cisco's own binaries do.
+
+If that matters for your product, use the hardware encoders, or VP9 / AV1 / Opus.
+
+## A GPL build
+
+`node build/build.mjs <target> --license gpl` adds `--enable-gpl`, which turns on
+FFmpeg's GPL-only filters. Anything shipping that build is GPL. See
+[Building from source](/building/#a-gpl-build).
+
+## The bindings
+
+The TypeScript packages, the C++ core and the native modules are LGPL-2.1-or-later as
+well, as the FFmpeg they contain.

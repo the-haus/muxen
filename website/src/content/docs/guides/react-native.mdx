@@ -1,0 +1,161 @@
+---
+title: React Native specifics
+description: Files and URIs, outputs, hardware encoders, threads, cancelling and Expo on iOS and Android with @ffmpeg-bindings/react-native.
+---
+
+import { Aside, Tabs, TabItem } from "@astrojs/starlight/components";
+import Snippet from "../../../components/Snippet.astro";
+
+`@ffmpeg-bindings/react-native` has the same typed API as the Node.js and browser
+engines. It's a [Nitro module](https://nitro.margelo.com): calls go straight to C++
+through JSI, without the bridge, and the C++ core is the one Node.js and the browser
+run, so results are the same on every platform. First steps are in
+[Getting started: React Native](/start/react-native/); this page covers what's
+particular to phones.
+
+## Install and requirements
+
+```bash
+npm install @ffmpeg-bindings/react-native react-native-nitro-modules
+cd ios && pod install
+```
+
+| | Minimum |
+| --- | --- |
+| iOS | 15.1 |
+| Android | API 24 |
+| React Native | 0.78 (new architecture) |
+| react-native-nitro-modules | 0.37.2 (peer dependency) |
+
+**Expo** works with a development build (`npx expo prebuild`, or EAS Build). It needs
+no config plugin and doesn't run in Expo Go, which can't load native modules it wasn't
+built with.
+
+## The basics
+
+<Snippet file="rn/rn-basics.ts" />
+
+You can also import from `@ffmpeg-bindings/ffmpeg`: its `react-native` export
+condition resolves to this engine.
+
+## Inputs
+
+| Input | How it's read |
+| --- | --- |
+| `file://` URI | as a path, read as FFmpeg needs it |
+| absolute path (`/var/mobile/…`) | the same |
+| `http(s)://` URL | by FFmpeg |
+| `Uint8Array` / `ArrayBuffer` | copied into native memory once |
+| `Blob`, `ReadableStream`, async iterable, `{ source }` | read whole in JavaScript, then copied into native memory |
+| `content://` URI | rejected with an `InvalidArgumentError` |
+
+**Large files: pass a path, not bytes.** A path is read as FFmpeg needs it; bytes and
+streams are copied into native memory whole first.
+
+### `content://` URIs
+
+Android pickers return `content://` URIs, which can't be opened by path. Copy the file
+into the cache directory first, then pass the copy's `file://` URI:
+
+<Snippet file="rn/rn-copy-content-uri.ts" />
+
+<Aside type="caution" title="expo-file-system 58">
+  `FileSystem.cacheDirectory` and `FileSystem.copyAsync` are the legacy API: in
+  expo-file-system 58 they live in `expo-file-system/legacy`, and the versions exported
+  from `expo-file-system` throw at runtime. The examples here use the current `File`,
+  `Directory` and `Paths` classes.
+</Aside>
+
+## Outputs
+
+<Tabs>
+<TabItem label="A file">
+
+A path or `file://` URI as `output` writes a file. MP4 gets `faststart`: its index up
+front.
+
+<Snippet file="rn/rn-outputs.ts" region="file" />
+
+</TabItem>
+<TabItem label="Memory">
+
+No `output` keeps the result in memory: `result.data` is a `Uint8Array`.
+
+<Snippet file="rn/rn-outputs.ts" region="memory" />
+
+</TabItem>
+<TabItem label="A sink">
+
+A `{ write(chunk) }` sink receives bytes while the job runs, in
+order; MP4 is written as fragmented MP4.
+
+<Snippet file="rn/rn-outputs.ts" region="sink" />
+
+</TabItem>
+</Tabs>
+
+## Hardware encoders
+
+H.264 and HEVC go through **VideoToolbox** on iOS and **MediaCodec** on Android. When
+the hardware can't, encoding falls back to software (OpenH264, libvpx, libopus, LAME).
+
+- `hardware: "prefer"` (the default) tries the hardware and falls back;
+  `"require"` fails instead; `"never"` uses software only
+  ([`HardwarePreference`](/reference/transcode/#hardwarepreference)).
+- `result.video.hardware` says whether a hardware encoder did the work, and
+  `result.video.encoder` names it.
+- **The iOS simulator and the Android emulator have no hardware encoders.** There you get
+  software encoding: test speed and hardware paths on a device.
+
+## Threads and the JS thread
+
+Every job runs on its own C++ thread. The JS thread only starts it and receives the
+result, progress and log lines, so the UI keeps responding while a video encodes.
+Several jobs can run at once.
+
+## A screen with a poster, progress and cancel
+
+<Snippet file="rn/rn-component.tsx" />
+
+- **Thumbnails** come back as bytes. Show them as a `data:` URI (as above, and in the
+  example app in `examples/react-native`), or save the bytes with expo-file-system
+  (`new File(Paths.cache, "poster.jpg").write(t.data)`) and show its `file://` URI.
+- **Progress** arrives on the JS thread at most every `progressInterval` ms (default 100);
+  set state from it.
+- **Cancel** with an `AbortSignal`: the job rejects with an
+  [`AbortError`](/reference/errors/#aborterror) and the native thread stops at its next
+  frame. Abort when the screen unmounts.
+
+## Errors
+
+Errors are the same typed classes as on every engine
+([Progress, cancelling, errors](/guides/progress-errors/)). React Native adds two of
+its own, both `InvalidArgumentError`: a `content://` URI, and a URI scheme other than
+`file:` or `http(s):`.
+
+## Versions
+
+[`ffmpegVersion()`](/reference/engines/#ffmpegversion) returns the FFmpeg version inside
+the build; [`capabilities()`](/reference/capabilities/#capabilities) lists its decoders,
+encoders (hardware ones marked `hardware: true`), formats and filters.
+
+## Licensing
+
+React Native links FFmpeg statically into your app binary. To honour the LGPL, make it
+possible for a user to relink: offer your app's object files on request. The default
+build contains no GPL components. See [Licensing](/licensing/).
+
+## Building the native libraries
+
+The package ships prebuilt static libraries (an XCFramework for iOS, per-ABI libraries
+for Android). To build them yourself:
+
+```bash
+node build/build.mjs ios-arm64 && node build/build.mjs ios-sim-arm64 && node build/build.mjs ios-sim-x64
+node build/build.mjs android-arm64 && node build/build.mjs android-arm && node build/build.mjs android-x64 && node build/build.mjs android-x86
+cd packages/react-native
+npm run codegen     # nitrogen: regenerate the native bindings from src/specs
+npm run prebuilt    # → prebuilt/FFmpegBindingsCore.xcframework, prebuilt/android/<abi>/
+```
+
+More in [Building from source](/building/).

@@ -1,0 +1,86 @@
+---
+title: Browsers and bundlers
+description: "Install the WebAssembly engine, probe and transcode a File in the browser, and set up Vite, webpack or Next.js, with threads on cross-origin isolated pages."
+---
+import { Aside, Steps, Tabs, TabItem } from "@astrojs/starlight/components";
+import Snippet from "../../../components/Snippet.astro";
+
+In a browser, `@ffmpeg-bindings/ffmpeg` resolves to `@ffmpeg-bindings/wasm`: FFmpeg 9.1 compiled to WebAssembly,
+running in Web Workers, so the page never blocks. On a cross-origin isolated page it uses the threaded build (with
+SIMD), several times faster for video; elsewhere the single-threaded build, with the same API and the same results.
+
+## Install
+
+```bash
+npm install @ffmpeg-bindings/ffmpeg @ffmpeg-bindings/wasm
+```
+
+## A first job
+
+<Snippet file="web/start-first.ts" title="main.ts" />
+
+A `File` is never copied whole: the worker reads it in slices, with `FileReaderSync`, as FFmpeg asks for bytes. A 4 GB
+video costs a few megabytes of memory, and probing it reads only its header. Try it in the [playground](/playground/).
+
+## Bundlers
+
+The package finds its worker and its `.wasm` files with `new URL("…", import.meta.url)`, which Vite, webpack 5 and
+Parcel follow: they copy the files into your build for you.
+
+<Tabs syncKey="bundler">
+  <TabItem label="Vite">
+<Snippet file="config/start-vite.config.ts" title="vite.config.ts" />
+
+`worker.format: "es"` because the worker is an ES module; `optimizeDeps.exclude` keeps Vite's dev pre-bundler from
+moving the package away from its `.wasm` files. The headers make the dev server and `vite preview` cross-origin
+isolated. Your production host needs them too: see [Browser threads](/guides/browser-threads/).
+  </TabItem>
+  <TabItem label="webpack 5">
+<Snippet file="config/start-webpack.config.mjs" title="webpack.config.mjs" />
+  </TabItem>
+  <TabItem label="Next.js">
+FFmpeg runs in Web Workers, so use it from client components only, loaded on demand:
+
+<Snippet file="web/start-next-page.tsx" title="app/editor/page.tsx" />
+
+Isolate the routes that use it, so they get the threaded build:
+
+<Snippet file="config/start-next.config.mjs" title="next.config.mjs" />
+  </TabItem>
+</Tabs>
+
+### Serving the files yourself
+
+If your bundler doesn't follow `new URL(…, import.meta.url)`, or you want the modules on a CDN, copy
+`node_modules/@ffmpeg-bindings/wasm/wasm/*` there and say where:
+
+<Snippet file="web/start-preload.ts" />
+
+`preload()` compiles the module and starts the worker ahead of the first job; without it, the first job waits for that.
+
+## Threads
+
+<Steps>
+1. Serve the page with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`
+   (or `credentialless`).
+2. Check `crossOriginIsolated` in the console: `true` means `SharedArrayBuffer` and the threaded build.
+3. Nothing else: the engine picks the build. `(await capabilities()).threads` tells you which one runs.
+</Steps>
+
+On hosts where you can't set headers, such as GitHub Pages, `coi-serviceworker` adds them. Recipes for Vite, Next.js,
+Netlify, Cloudflare Pages and service workers: [Browser threads and cross-origin isolation](/guides/browser-threads/).
+
+## Requirements
+
+| | |
+| --- | --- |
+| Tested in | Chromium, Firefox and WebKit, threaded and single-threaded |
+| Needs | WebAssembly with SIMD, module workers |
+| Download | ~4.9 MB gzipped per module; a page loads one of the two |
+| Memory | browsers cap a page's WebAssembly memory at 4 GB, some mobile browsers well below; memory grows as a job needs it and is reused by the next |
+| Outputs | memory, a `WritableStream` or `{ write }` sink, or a `FileSystemFileHandle` (OPFS); not a path |
+
+<Aside type="caution" title="Not in server-side rendering">
+The browser engine needs `Worker`. In a framework that renders on the server (Next.js, Astro, SvelteKit), import it
+in code that runs in the browser only, as in the Next.js example above.
+</Aside>

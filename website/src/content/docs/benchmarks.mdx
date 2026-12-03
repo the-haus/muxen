@@ -1,0 +1,88 @@
+---
+title: Benchmarks
+description: "ffmpeg-bindings against the ffmpeg CLI in Node.js and against ffmpeg.wasm in the browser, and how to run the benchmarks yourself."
+---
+import { Aside, Steps } from "@astrojs/starlight/components";
+import BenchTable from "../../components/BenchTable.astro";
+
+These are the numbers published in the repository README, rendered from it at build time. The bars compare the two
+columns of each pair: ffmpeg-bindings in colour, the other in grey.
+
+## Node.js, against the ffmpeg CLI
+
+The Node.js addon against the `ffmpeg`/`ffprobe` CLI (Homebrew FFmpeg 9.1, spawned per job, as wrappers like
+fluent-ffmpeg do), M-series Mac, median of 9
+([`bench/node.mjs`](https://github.com/the-haus/ffmpeg-bindings/blob/main/bench/node.mjs)):
+
+<BenchTable table="node" />
+
+Short jobs win by not starting a process; long encodes run at the same codec speed, a little ahead because decoding
+and encoding overlap.
+
+## In the browser, against ffmpeg.wasm
+
+The WebAssembly engine against [ffmpeg.wasm](https://github.com/ffmpegwasm/ffmpeg.wasm) 0.12.10 (FFmpeg 5.1), same 5 s
+720p clip, same page, Chromium on an M-series Mac, median of 5
+([`bench/web`](https://github.com/the-haus/ffmpeg-bindings/tree/main/bench/web)). ffmpeg.wasm's threaded core gets
+explicit `-threads`, without which its video encodes never finish; its file-system copy in and out is counted, as an
+app has to do it.
+
+<BenchTable table="web" />
+
+ffmpeg.wasm needs the whole input copied into its in-memory file system first; here a `File` is read in slices as
+FFmpeg asks for them.
+
+## What each job does
+
+Every Node.js job runs once through the bindings and once through the CLI doing the same work
+([`bench/jobs.mjs`](https://github.com/the-haus/ffmpeg-bindings/blob/main/bench/jobs.mjs)). The CLI writes to
+`/dev/null` with a fragmented MP4 so it does no extra work.
+
+| Job | Bindings | CLI |
+| --- | --- | --- |
+| probe (mp4) | `probe("h264-aac.mp4")` | `ffprobe -show_format -show_streams -of json` |
+| thumbnail | `thumbnail(f, { at: 2, width: 320 })` | `ffmpeg -ss 2 -i f -frames:v 1 -vf scale=320:-2 -f mjpeg` |
+| remux MP4 | `remux("moov-at-end.mp4", { format: "mp4" })` | `ffmpeg -i f -c copy -f mp4` |
+| 720p → 360p H.264 | `transcode(f, { video: { codec: "h264", maxSize: 640, hardware: "require" }, audio: { codec: "aac" } })` | `-vf scale=640:-2 -c:v h264_videotoolbox -c:a aac` |
+| 720p → 360p VP9 | `transcode(f, { format: "webm", video: { codec: "vp9", maxSize: 640, preset: "fast" }, audio: { codec: "opus" } })` | `-c:v libvpx-vp9 -deadline realtime -cpu-used 7 -row-mt 1 -c:a libopus` |
+| 30 s 1080p → 720p | the same with `maxSize: 1280` | the same with `scale=1280:-2` |
+| WAV → Opus | `transcode("stereo.wav", { format: "ogg", audio: { codec: "opus" } })` | `ffmpeg -i f -c:a libopus -f ogg` |
+| waveform | `waveform("voice.m4a", { buckets: 1000 })` | `ffmpeg -i f -ac 1 -f f32le` (decoding only) |
+
+The 5 s clip is `fixtures/media/h264-aac.mp4` (1280×720, 30 fps, H.264 + AAC). The 30 s clip is 1080p30 made once
+with the ffmpeg CLI (`testsrc2` and a sine tone, x264 `veryfast`, CRF 20) into `.build/bench/long-1080p.mp4`. The
+VideoToolbox jobs run on macOS only.
+
+## Run them yourself
+
+<Steps>
+1. Build the Node.js addon and the WebAssembly modules (see [Building from source](/building/)), and install the
+   workspace: `pnpm install`.
+2. Install an `ffmpeg` CLI on your `PATH` (it makes the 30 s clip, and it's what the bindings are compared with):
+
+   ```bash
+   brew install ffmpeg      # or your system's package
+   ```
+3. Node.js against the CLI, the median of 9 runs (long jobs run at most 3 times):
+
+   ```bash
+   node bench/node.mjs        # or: node bench/node.mjs 21
+   ```
+
+   The first run makes `.build/bench/long-1080p.mp4` with the CLI. Once that exists, a machine without the CLI still
+   times the bindings and leaves the CLI column empty.
+4. The browser against ffmpeg.wasm. This needs the 30 s clip from step 3:
+
+   ```bash
+   cd bench/web && pnpm bench
+   ```
+
+   It builds the page with Vite, serves it with and without cross-origin isolation, and prints a table for each.
+   Environment variables: `BROWSERS=chromium,firefox,webkit`, `ISOLATED=1` or `0` for one mode, `JOB=…` for one job,
+   `TIMEOUT` in ms, `VERBOSE=1` for the page's console.
+</Steps>
+
+<Aside>
+Numbers depend on the machine, the clip and the codec settings. Run the benchmarks on your own hardware with your own
+media before drawing conclusions for production.
+</Aside>

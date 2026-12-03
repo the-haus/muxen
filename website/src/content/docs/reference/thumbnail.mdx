@@ -1,0 +1,48 @@
+---
+title: thumbnail, thumbnails
+description: "thumbnail(input, options) and thumbnails(input, options): stills from a video, or an audio file's cover art, as JPEG, PNG or WebP."
+---
+import TypeTable from "../../../components/TypeTable.astro";
+import ApiFn from "../../../components/ApiFn.astro";
+import Snippet from "../../../components/Snippet.astro";
+import { Aside } from "@astrojs/starlight/components";
+
+## Functions
+
+### thumbnail
+
+<ApiFn name="thumbnail" />
+
+<Snippet file="common/ref-thumbnail.ts" region="thumbnail" />
+
+Asking for a time past the end gives the last frame. For an audio file with cover art, the picture is returned and
+`time` is `null`. See [Thumbnails and posters](/guides/thumbnails/).
+
+### thumbnails
+
+<ApiFn name="thumbnails" />
+
+With `count` (default 8, at most 1000), the duration is probed first and the stills are spread from 5 % to 95 % of
+it; with `times`, they're taken at exactly those times. The stills are made one after another, in order.
+
+<Snippet file="common/ref-thumbnail.ts" region="thumbnails" />
+
+## Types
+
+### ThumbnailOptions
+
+<TypeTable name="ThumbnailOptions" />
+
+### ThumbnailsOptions
+
+<TypeTable name="ThumbnailsOptions" />
+
+Every [`ThumbnailOptions`](#thumbnailoptions) field except `at` applies to each still.
+
+### ThumbnailResult
+
+<TypeTable name="ThumbnailResult" />
+
+### ImageFormat
+
+<TypeTable name="ImageFormat" />

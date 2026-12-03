@@ -1,0 +1,71 @@
+---
+title: Engine-specific exports
+description: "What each engine package exports besides the shared API: configure, preload and terminate in the browser; ffmpegVersion and openFile in Node.js; ffmpegVersion in React Native; the default export."
+---
+import TypeTable from "../../../components/TypeTable.astro";
+import ApiFn from "../../../components/ApiFn.astro";
+import Snippet from "../../../components/Snippet.astro";
+import { Aside } from "@astrojs/starlight/components";
+
+Every engine package (and `@ffmpeg-bindings/ffmpeg`, which re-exports the one for your platform) exports the same
+functions, types, errors and presets. These are the extras.
+
+| | `@ffmpeg-bindings/node` | `@ffmpeg-bindings/wasm` | `@ffmpeg-bindings/react-native` |
+| --- | :---: | :---: | :---: |
+| the shared API (`probe`, `transcode`, …), types, errors, `presets` | ✓ | ✓ | ✓ |
+| default export: the [`Api`](#api) object | ✓ | ✓ | ✓ |
+| [`ffmpegVersion()`](#ffmpegversion) | ✓ | | ✓ |
+| [`openFile()`](#openfile) | ✓ | | |
+| [`configure()`](#configure), [`preload()`](#preload), [`terminate()`](#terminate) | | ✓ | |
+
+## Browser (WebAssembly)
+
+<Snippet file="web/ref-engines-wasm.ts" />
+
+### configure
+
+<ApiFn name="configure" />
+
+### WasmConfig
+
+<TypeTable name="WasmConfig" />
+
+### preload
+
+<ApiFn name="preload" />
+
+### terminate
+
+<ApiFn name="terminate" />
+
+Jobs still running reject with an [`AbortError`](/reference/errors/#aborterror).
+
+## Node.js
+
+<Snippet file="node/ref-engines-node.ts" />
+
+### ffmpegVersion
+
+<ApiFn name="ffmpegVersion" />
+
+React Native exports the same function.
+
+### openFile
+
+<ApiFn name="openFile" />
+
+Rejects if the file doesn't exist. The engine reads a `FileHandle` by random access, so an open handle can be passed
+as an input; close it yourself when you're done.
+
+## React Native
+
+<Snippet file="rn/ref-engines-rn.ts" />
+
+## The default export
+
+### Api
+
+<TypeTable name="Api" />
+
+`import ffmpeg from "@ffmpeg-bindings/node"` gives this object; the named exports are its methods.
+`ffmpeg.engine` says which engine you got: `"node"`, `"wasm"` or `"react-native"`.

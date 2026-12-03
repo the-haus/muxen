@@ -1,0 +1,31 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable",
+      "DOM.AsyncIterable",
+      "WebWorker.ImportScripts"
+    ],
+    "paths": {
+      "@ffmpeg-bindings/ffmpeg": [
+        "../../../packages/ffmpeg/src/browser.ts"
+      ],
+      "@ffmpeg-bindings/shared": [
+        "../../../packages/shared/src/index.ts"
+      ],
+      "@ffmpeg-bindings/wasm": [
+        "../../../packages/wasm/src/index.ts"
+      ]
+    },
+    "jsx": "react-jsx"
+  },
+  "include": [
+    "web",
+    "common",
+    "config",
+    "../playground",
+    "globals.d.ts"
+  ]
+}

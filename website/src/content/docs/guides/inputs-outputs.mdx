@@ -1,0 +1,165 @@
+---
+title: Inputs and outputs
+description: Every kind of input each engine reads (paths, URLs, bytes, Blobs, streams, your own reader) and every place a result can go (memory, a path, a stream, a sink, OPFS).
+---
+import { Aside, Tabs, TabItem } from "@astrojs/starlight/components";
+import Snippet from "../../../components/Snippet.astro";
+
+Every function takes the same [`InputSource`](/reference/io/#inputsource), and `transcode` (with
+`remux`, `trim`, `extractAudio` and `concat`) writes to the same [`OutputTarget`](/reference/io/#outputtarget).
+What differs between engines is which kinds are natural there, and how they're read.
+
+## Inputs
+
+### The kinds
+
+| Input | Read how | Node.js | Browser | React Native |
+| --- | --- | :---: | :---: | :---: |
+| path (`"in.mov"`) | FFmpeg opens it | yes | no (a string is a URL) | yes, also `file://` |
+| `file:` URL | as a path | yes | no | yes |
+| `http(s):` URL | by range, else downloaded | yes | yes, with CORS | yes |
+| `Uint8Array`, `ArrayBuffer`, typed array, `DataView` | from memory | yes | yes | yes |
+| `Blob` / `File` | in slices | yes | yes, never copied whole | read whole first |
+| `ReadableStream`, async iterable | front to back | yes | gathered into a `Blob` | read whole first |
+| Node.js `Readable` | front to back | yes, as `{ stream }` | | |
+| `FileHandle` (`openFile`) | random access | yes | | |
+| [`RandomAccessSource`](/reference/io/#randomaccesssource) | your reader, random access | yes | read through into a `Blob` | read whole first |
+| `content://` URI | | | | rejected, see below |
+
+<Snippet file="common/io-inputs.ts" region="kinds" />
+
+### Descriptors and `format`
+
+Every kind can also be spelled out as an [`InputDescriptor`](/reference/io/#inputdescriptor):
+`{ path }`, `{ url }`, `{ data }`, `{ blob }`, `{ stream }` or `{ source }`. A descriptor can name the
+container with `format` when FFmpeg can't detect it (raw streams, unusual extensions), and a stream
+descriptor can carry its `size`.
+
+<Snippet file="common/io-inputs.ts" region="descriptor" />
+
+### Your own reader
+
+A [`RandomAccessSource`](/reference/io/#randomaccesssource) is `{ size, read(offset, length) }`. The engine
+calls `read` in any order as FFmpeg seeks; return fewer than `length` bytes only at the end. It's the
+quickest way to hand over something that isn't a path: a database row, an object store, a custom protocol.
+
+<Snippet file="common/io-inputs.ts" region="random" />
+
+### Streams and seeking
+
+Streams are read once, front to back. Containers that need to seek, such as an MP4 with its index
+(`moov`) at the end, are buffered as needed: probing such a stream works (the conformance suite does it),
+it just costs memory that a path or a `Blob` wouldn't. Prefer a random-access input when you have one.
+
+### Per engine
+
+<Tabs syncKey="engine">
+<TabItem label="Node.js">
+
+- Paths and `file:` URLs are opened by FFmpeg directly.
+- `http(s):` URLs go through `fetch`: random access with `Range` requests when the server answers them,
+  else one streamed `GET`. It's the same on every engine, whatever TLS the native build has.
+- A `FileHandle` (from `fs/promises` or the package's [`openFile`](/reference/engines/#openfile)) is read at
+  offsets; you close it when you're done.
+- Node.js `Readable`s are async iterables. Pass them as `{ stream: readable }`: an HTTP request has a `url`
+  and an `fs` stream a `path`, and a bare object with either is taken for that URL or path.
+
+<Snippet file="node/io-node.ts" region="inputs" />
+
+</TabItem>
+<TabItem label="Browser">
+
+- A `File` or `Blob` is read in slices with `FileReaderSync` inside the worker, as FFmpeg asks for bytes.
+  A 4 GB video costs a few megabytes, and probing one reads only its header.
+- A string is a URL, resolved against the page. An `https:` URL on a server that answers range requests
+  (and allows your origin through CORS) is read the same way, by range, from the worker. Otherwise it is
+  downloaded into a `Blob` first.
+- Bytes are copied once and transferred to the worker.
+- Streams, async iterables and `RandomAccessSource`s are gathered into a `Blob` (which the browser may keep
+  on disk), then read like one.
+
+<Snippet file="web/io-web.ts" region="inputs" />
+
+</TabItem>
+<TabItem label="React Native">
+
+- `file://` URIs, absolute paths and `http(s):` URLs.
+- Bytes (`Uint8Array`, `ArrayBuffer`) are copied into native memory once.
+- `Blob`s, streams and readers are read whole into memory first: for anything large, pass a path.
+- `content://` URIs (Android picker results) can't be opened by path and reject with an
+  `InvalidArgumentError`. Copy the file to the cache directory first, or pass its bytes.
+
+See [React Native specifics](/guides/react-native/).
+
+</TabItem>
+</Tabs>
+
+## Outputs
+
+`output` is only for the jobs that make media: `transcode` and the helpers built on it. `thumbnail`
+always returns its image in `data`, and `waveform`, `frames` and `samples` return values.
+
+| `output` | What you get | MP4/MOV |
+| --- | --- | --- |
+| omitted | `result.data`, a `Uint8Array` | regular, index moved to the front |
+| a path or `file:` URL (Node.js, React Native) | the file | regular, `faststart` by default |
+| a `FileSystemFileHandle` from OPFS (browser) | the file, written from the worker | regular, any size |
+| a [`ByteSink`](/reference/io/#bytesink) with `seek` (Node.js) | `write`/`seek` calls | regular |
+| a `ByteSink` without `seek`, a `WritableStream`, a Node.js `Writable` | chunks as they're made | fragmented |
+
+Whatever the output, the result describes what was written: format, duration, size, the video and
+audio streams, `elapsed`, `speed` and `mimeType` ([`TranscodeResult`](/reference/transcode/#transcoderesult)).
+`data` is set only for memory output.
+
+### The container
+
+The container comes from `format`; without it, from the output path's extension; without either,
+`"mp4"`. A stream or sink has no extension, so pass `format` when you want anything but MP4.
+
+### Memory
+
+With no `output`, the bytes come back in `result.data`. MP4 and MOV have their index moved before the
+media ("faststart"), so they play while still downloading. Good for anything that fits in memory
+comfortably; in the browser, use OPFS for large results.
+
+### Paths
+
+<Snippet file="node/io-node.ts" region="outputs" />
+
+On Node.js and React Native a string is a path to write. `faststart` (default `true`) puts the MP4 index
+first. In the browser there are no paths: a string or URL `output` rejects with an `InvalidArgumentError`.
+
+### Streams and sinks
+
+A [`ByteSink`](/reference/io/#bytesink) is anything with `write(chunk)`; `close()` is called once after the
+last write, on success and on failure. If `write` returns a promise, the engine waits for it: that's
+backpressure. A Node.js `Writable` gets the same treatment through its `drain` event, ended on success and
+destroyed on failure; a `WritableStream` is closed on success and aborted on failure.
+
+<Snippet file="common/io-sink.ts" />
+
+Without a way to seek back, an MP4 can't have its index written after the media, so MP4 and MOV are
+written **fragmented**, which every player and Media Source Extensions accept. A sink with `seek`
+gets a regular MP4 on Node.js. In the browser and on React Native, sinks don't seek: the browser sends
+chunks of about 1 MiB from the worker. Use OPFS when you need a regular MP4 that doesn't fit in memory.
+
+<Aside type="tip">
+The Node.js engine accepts `FileHandle`s and `Writable`s, but the `InputSource` and `OutputTarget` types
+don't list them yet, so TypeScript needs a cast. Readables need none: they're async iterables.
+</Aside>
+
+### OPFS in the browser
+
+A `FileSystemFileHandle` from the Origin Private File System is written in place from the worker,
+through a synchronous access handle: seekable, a regular MP4 of any size, no memory spent on the result.
+
+<Snippet file="web/io-web.ts" region="outputs" />
+
+## Choosing
+
+- **Biggest files, least memory:** a path (Node.js, React Native), a `File` (browser) or your own
+  `RandomAccessSource` in; a path or OPFS handle out.
+- **Uploading while encoding:** a sink or stream out, fragmented MP4.
+- **Small jobs:** bytes in, memory out. Simplest, and nothing touches the disk.
+
+Next: [Transcoding](/guides/transcoding/), or the [types in the reference](/reference/io/).

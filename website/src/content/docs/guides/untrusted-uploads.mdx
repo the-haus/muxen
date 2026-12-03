@@ -1,0 +1,108 @@
+---
+title: Untrusted uploads
+description: Handling media from users safely - probe first, set limits on duration, pixels and output size, put a deadline on every job, strip location tags, and map typed errors to answers.
+---
+import { Aside, Steps } from "@astrojs/starlight/components";
+import Snippet from "../../../components/Snippet.astro";
+
+User uploads are the hardest input there is: files that are huge, endless, broken, mislabelled or made to
+hurt. ffmpeg-bindings is built for them. Hostile and broken files fail with a
+[typed error](/guides/progress-errors/#errors) (`InvalidInputError`, `NoStreamError`, …), never a crash;
+`limits` cap duration, pixels and output size; and everything takes an `AbortSignal`.
+
+## The recipe
+
+<Steps>
+
+1. **Bound the bytes you accept** before FFmpeg sees them: a body size limit on the server, a
+   `file.size` check in the browser.
+2. **Probe first.** [`probe`](/reference/probe/#probe) reads only headers, so it's quick even for big
+   files. Check there's video (or audio), and that the duration and size are what you accept, and say so
+   clearly when they aren't.
+3. **Re-encode with `limits`** as well, so the job itself refuses what's too big. A breach rejects with a
+   `LimitError`.
+4. **Put a deadline on every job** with `AbortSignal.timeout`.
+5. **Strip metadata**: `metadata: "strip"` removes GPS location and device names. `presets.upload` does.
+6. **Map error codes to answers**, and log `e.log` for yourself.
+
+</Steps>
+
+## Limits
+
+`limits` is a [`transcode`](/reference/transcode/#transcode) option (and so of `remux`, `trim`,
+`extractAudio` and `concat`). Every field is optional:
+
+| Limit | Bounds |
+| --- | --- |
+| `maxDuration` | Seconds of input/output, a [`Time`](/reference/jobs/#time). |
+| `maxWidth`, `maxHeight` | The source video's width and height, in pixels. |
+| `maxPixels` | width × height of the source video. |
+| `maxOutputBytes` | Bytes written. |
+
+A breach rejects the job with a `LimitError`. The same error comes back when memory runs out, so treat
+`LIMIT` as "too big" either way.
+
+<Aside>
+`probe`, `thumbnail`, `waveform`, `frames` and `samples` don't take `limits`. Give them a `signal` with a deadline, and check the
+probe's `duration` and video size before reading frames or samples from a whole file.
+</Aside>
+
+## Deadlines
+
+`AbortSignal.timeout(ms)` rejects the job with an `AbortError` when time runs out. How fast a job stops
+depends on the engine (see [cancelling](/guides/progress-errors/#cancelling)); in every case it frees
+what it holds, and the engine carries on with the next job.
+
+## On a Node.js server
+
+The complete handler: the upload is saved to a temporary file (a path is read as FFmpeg needs it, and both
+`probe` and `transcode` can open it), probed, re-encoded within limits and a deadline, and every outcome
+gets a clear answer.
+
+<Snippet file="node/upload-handler.ts" title="upload-server.ts" />
+
+Notes:
+
+- Every job runs on its own native thread, never the libuv pool, so a long encode doesn't stall the
+  server's other I/O. Many uploads at once still compete for the CPU: run them through a queue with as
+  many workers as you have cores to spare.
+- To skip the temporary file, pass the request as `{ stream: req, format: "mp4" }`. Streams are read once,
+  front to back; an MP4 with its index at the end is then buffered in memory, and you can't probe and
+  transcode the same stream twice. The file is simpler and bounded.
+- Keep `e.log` in your logs. It's FFmpeg's own explanation, and not for users.
+
+## In the browser, before uploading
+
+Compressing on the device sends a fraction of the bytes, and the user's file never needs to be read whole:
+a `File` is read in slices.
+
+<Snippet file="web/compress-before-upload.ts" title="upload.ts" />
+
+The browser caps a page's WebAssembly memory at 4 GB, and some mobile browsers well below. Memory grows as
+a job needs it and is reused by the next one. For uploads, set `limits` to fail fast with a `LimitError`
+instead of running out. For results too big to hold in memory, write to
+[OPFS](/guides/inputs-outputs/#opfs-in-the-browser) and upload the file from there.
+
+Still validate on the server: anything the browser sends can be forged.
+
+## Answers by error code
+
+| `code` | Means for an upload | Answer |
+| --- | --- | --- |
+| `INVALID_INPUT` | Not media, or damaged beyond use. | 415, "not a video we can read". |
+| `NO_STREAM` | No video (or no audio) where you need it. | 422. |
+| `UNSUPPORTED` | A codec or container this build doesn't have. | 415. |
+| `LIMIT` | Too long, too many pixels, too much output, or out of memory. | 413. |
+| `ABORTED` | Your deadline passed, or the user cancelled. | 408, or nothing for a cancel. |
+| `IO` | The input couldn't be read or the output written. | 502 or 500; retry. |
+| `INVALID_ARGUMENT`, `INTERNAL` | Your options, or a bug. | 500; log it. |
+
+## Checklist
+
+- Limits on bytes received, before FFmpeg.
+- `probe` first; reject what you don't want with a message the user understands.
+- `limits` on every `transcode`: `maxDuration`, `maxPixels`, `maxOutputBytes`.
+- A deadline on every job.
+- `metadata: "strip"` (or `presets.upload`) before anything is shown to others.
+- Errors mapped by `code`; `e.log` kept for yourself.
+- Thumbnails for previews taken from the re-encoded file, not the original.

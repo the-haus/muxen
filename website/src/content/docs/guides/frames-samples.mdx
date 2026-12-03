@@ -1,0 +1,116 @@
+---
+title: Frames and samples
+description: Decoded video frames (RGBA, RGB, grey, YUV) and PCM audio as async iterators, for canvas drawing, machine learning and Web Audio.
+---
+import { Aside } from "@astrojs/starlight/components";
+import Snippet from "../../../components/Snippet.astro";
+
+[`frames`](/reference/frames-samples/#frames) and [`samples`](/reference/frames-samples/#samples) give you the
+decoded media itself: pixels and PCM. Both return a [`MediaReader`](/reference/frames-samples/#mediareader),
+an async iterator you loop over with `for await`, which also has `info()` and `close()`.
+
+Decoding runs on the engine's threads (a native thread, or a Web Worker), on demand: each `next()`
+decodes the next item, so a slow consumer never piles frames up in memory.
+
+## Frames: decoded video
+
+<Snippet file="common/frames-reader.ts" region="basics" />
+
+| Option | Default | |
+| --- | --- | --- |
+| `pixelFormat` | `"rgba"` | Also `"rgb24"`, `"gray"`, `"yuv420p"`, `"nv12"`, `"bgra"`… |
+| `fps` | every frame | Resample to this rate, dropping or repeating frames. |
+| `width`, `height`, `maxSize`, `maxWidth`, `maxHeight`, `fit` | the source's size | As for [video](/guides/transcoding/#size). |
+| `start`, `end`, `duration` | the whole input | A part, as [`Time`](/reference/jobs/#time)s. |
+| `keyframesOnly` | `false` | Only keyframes: very fast, coarse. |
+| `autoRotate` | on | Upright frames. |
+| `stream` | the main video | A video stream by index. |
+
+Each [`VideoFrame`](/reference/frames-samples/#videoframe) has `time` and `duration` in seconds, `width`,
+`height`, `pixelFormat`, `keyframe`, and `data`: **tightly packed**, planes one after another with no row
+padding, so an RGBA frame is exactly `width × height × 4` bytes. `planes` holds each plane's byte offset
+in `data` (one entry for packed formats like RGBA).
+
+`info()` opens the input and resolves to a [`FramesInfo`](/reference/frames-samples/#framesinfo): the
+size, pixel format, frame rate, rotation and duration every frame will have. Calling it first is optional;
+it's how you size a canvas or a tensor before the first frame.
+
+### Stopping early
+
+<Snippet file="common/frames-reader.ts" region="early" />
+
+Breaking out of `for await` (or `return`, or a thrown error) closes the reader and frees the decoder at
+once; the rest of the file isn't decoded. `close()` does the same when you hold the reader yourself.
+Readers can be abandoned over and over without leaking: the conformance suite does it repeatedly.
+
+### Drawing on a canvas
+
+<Snippet file="web/frames-canvas.ts" title="Browser" />
+
+RGBA matches `ImageData`'s layout, so a frame goes onto a canvas as it is. Since FFmpeg decodes, this
+plays formats the browser itself can't (HEVC, AV1 on older browsers, unusual containers).
+
+### Machine learning
+
+Ask the reader for the tensor you need: the size (`fit: "cover"` crops to fill), the rate (`fps: 1` for one
+frame a second) and the pixel format. Grey is one byte per pixel; `rgb24` three, interleaved.
+
+<Snippet file="common/frames-ml.ts" region="gray" />
+
+<Snippet file="common/frames-ml.ts" region="rgb" />
+
+### Planar formats
+
+For YUV, use `planes` to find each plane:
+
+<Snippet file="common/frames-ml.ts" region="planes" />
+
+### Scrubbing with keyframes
+
+<Snippet file="common/frames-reader.ts" region="keyframes" />
+
+`keyframesOnly` skips decoding everything between keyframes: a fast first pass over a long file. For
+evenly spaced, exact pictures as images, [`thumbnails`](/guides/thumbnails/#several-at-once) is simpler.
+
+## Samples: PCM audio
+
+<Snippet file="common/samples-speech.ts" region="speech" />
+
+| Option | Default | |
+| --- | --- | --- |
+| `sampleRate` | the source's | Resample to this rate. |
+| `channels` | the source's | Mix down (or up) to this many channels. |
+| `format` | `"f32"` | Interleaved 32-bit float (`Float32Array`) or 16-bit integer (`"s16"`, `Int16Array`). |
+| `chunkSize` | as decoded (usually 1024–4096) | Samples per chunk. |
+| `start`, `end`, `duration` | the whole input | A part. |
+| `stream` | the main audio | An audio stream by index. |
+
+Each [`AudioChunk`](/reference/frames-samples/#audiochunk) has `time`, `duration`, `sampleRate`, `channels`,
+`samples` (per channel), `format`, and `data`: interleaved samples (`L R L R …` for stereo), so `data.length`
+is `samples × channels`. `info()` resolves to a [`SamplesInfo`](/reference/frames-samples/#samplesinfo).
+
+### 16-bit integers and fixed chunks
+
+<Snippet file="common/samples-speech.ts" region="s16" />
+
+With `chunkSize`, every chunk but the last has exactly that many samples per channel: 960 at 48 kHz is
+20 ms.
+
+### Web Audio
+
+`AudioBuffer`s are planar (one array per channel), so the interleaved chunks are split up as they're
+copied in. FFmpeg decodes, so this plays formats `decodeAudioData` doesn't.
+
+<Snippet file="web/samples-webaudio.ts" title="Browser" />
+
+## Cancelling and errors
+
+Readers take a `signal` like every job. After an abort, the loop's next step rejects with an `AbortError`,
+and the engine stays healthy for the next job. Problems with the input (not media, no stream of the kind
+asked for) reject with a typed error when the reader opens, on the first `info()` or `next()`. See
+[Progress, cancelling and errors](/guides/progress-errors/).
+
+<Aside type="tip">
+In the browser, each item crosses from the worker in a message: for long files, ask for a small size and
+a modest rate rather than full-resolution RGBA at the source's rate.
+</Aside>

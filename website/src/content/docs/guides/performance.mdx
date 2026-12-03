@@ -1,0 +1,151 @@
+---
+title: Performance tips
+description: Make jobs faster and lighter on every engine — copy instead of encode, size early, pass files rather than bytes, preload in the browser and run jobs side by side.
+---
+
+import { Aside } from "@astrojs/starlight/components";
+import Snippet from "../../../components/Snippet.astro";
+
+Most of the speed comes for free: there's no process to start, inputs are read as
+needed, and decoding, filtering and encoding overlap on separate threads. What's
+left is choosing the cheapest job that gives you the result you need.
+
+## Why short jobs are fast
+
+Every job runs in-process. A wrapper around the `ffmpeg` CLI starts a process per
+job, and for short jobs that start-up is most of the time. From the
+[Node.js benchmarks](/benchmarks/) (M-series Mac, median of 9):
+
+| job | ffmpeg-bindings | ffmpeg CLI | |
+| --- | ---: | ---: | ---: |
+| probe (mp4) | 2.4 ms | 32.5 ms | 13.5× |
+| remux MP4 (copy) | 2.9 ms | 34.2 ms | 11.8× |
+| waveform (1000 buckets) | 2.3 ms | 32.9 ms | 14.5× |
+| 30 s 1080p → 720p H.264 (VideoToolbox) | 1410 ms | 1542 ms | 1.1× |
+
+Long encodes run at the same codec speed either way, a little ahead because
+decoding and encoding overlap. For long jobs, the wins are in *what* you ask for.
+
+## Copy when nothing changes
+
+Encoding is the expensive part. When a stream doesn't need to change, copy it:
+
+<Snippet file="common/performance.ts" region="copy" />
+
+- [`remux`](/reference/transcode/#remux) copies every stream into another container: `.mov` → `.mp4`, `.mkv` → `.mp4`.
+- `video: "copy"` / `audio: "copy"` pass one stream through untouched while the other is encoded.
+- With `codec` omitted, a stream is copied anyway when nothing about it changes and the container can hold it.
+- [`trim`](/reference/transcode/#trim) with `exact: false` copies the streams: instant, but it starts at the keyframe before `start`. The default (`exact: true`) is frame-exact because it re-encodes.
+- [`extractAudio`](/reference/transcode/#extractaudio) copies the audio when the container takes it (`.m4a` from an MP4's AAC).
+
+`result.video.copied` and `result.audio.copied` tell you what happened.
+
+## Encode less, and faster
+
+<Snippet file="common/performance.ts" region="fast-encode" />
+
+- **Size early.** `maxSize` (or `width`, `height`, `maxWidth`, `maxHeight`) scales before
+  encoding: a 720p encode is a fraction of the work of a 4K one. `maxSize` never enlarges.
+- **Pick the preset.** [`preset`](/reference/transcode/#encoderpreset) trades speed against
+  compression: `"balanced"` is the default, the faster ones are meant for previews and
+  on-device work, the slower for archiving.
+- **Use the hardware.** `hardware: "prefer"` is the default: VideoToolbox on Apple
+  platforms, MediaCodec on Android, software when they're missing or fail to start.
+  See [`HardwarePreference`](/reference/transcode/#hardwarepreference).
+- **Cap the frame rate.** `maxFps` keeps the source rate unless it's above the cap: a
+  60 fps phone clip capped at 30 fps is half the frames to encode.
+- **Choose the codec with the cost in mind.** In the browser, 5 s of 720p to 360p took
+  239 ms as H.264 and 482 ms as VP9 with threads ([benchmarks](/benchmarks/)).
+- **Drop what you don't need.** `video: false` or `audio: false` leaves a stream out entirely.
+
+## Pass files, not bytes
+
+Inputs are read as FFmpeg asks for them, so how you hand them over matters:
+
+| Engine | Read as needed | Held whole first |
+| --- | --- | --- |
+| Node.js | a path, `file:` URL, `http(s)` URL (read by range) | bytes you've already loaded |
+| Browser | a `File`/`Blob` (read in slices in the worker), an `https:` URL on a server with range requests and CORS | a `ReadableStream`, or a URL without ranges: gathered into a `Blob` first |
+| React Native | a path or `file://` URI | bytes, `Blob`s and streams: copied into native memory |
+
+A 4 GB `File` in a browser costs a few megabytes, and probing it reads only its
+header. ffmpeg.wasm, by contrast, needs the whole input copied into its in-memory
+file system first. On React Native, write large inputs to a file and pass the path
+([React Native specifics](/guides/react-native/)).
+
+## In the browser
+
+### Preload
+
+The WebAssembly modules are compiled on first use. Call
+[`preload()`](/reference/engines/#preload) on page load, or when the user starts
+picking a file, to hide that:
+
+<Snippet file="web/performance.ts" region="preload" />
+
+### Threads
+
+Cross-origin isolated pages get the threaded build, several times faster for video:
+239 ms against 880 ms for the 5 s 720p clip to 360p H.264 in the
+[benchmarks](/benchmarks/). See [Browser threads and isolation](/guides/browser-threads/).
+
+How the work is spread, set with [`configure()`](/reference/engines/#configure)
+before the first job:
+
+| Build | Workers | Threads per job |
+| --- | --- | --- |
+| threaded | one shared worker runs every job | `threadsPerJob`: default the core count, at most 8 |
+| single-threaded | up to `maxWorkers` (default 2), one job each; further jobs wait | 1 |
+
+`threads` in a job's options overrides the count for that job
+([`JobOptions`](/reference/jobs/#joboptions)). In Node.js and React Native the
+default is one per core.
+
+### Write big outputs to OPFS
+
+An output in memory is held whole. For large results, pass a
+`FileSystemFileHandle` from the Origin Private File System: the worker writes it in
+place, seekable, so you get a regular MP4 of any size with no memory spent on it.
+
+<Snippet file="web/performance.ts" region="opfs" />
+
+## Run jobs side by side
+
+Jobs are independent; start several and await them together. The conformance suite
+runs a mix of thumbnails, probes, a transcode and a waveform at once on every engine.
+
+<Snippet file="common/performance-concurrency.ts" />
+
+In Node.js each job runs on its own thread, never the libuv pool; in React Native on
+its own C++ thread. In the single-threaded browser build, `maxWorkers` bounds how many
+run at once.
+
+## Cheap previews
+
+<Snippet file="common/performance.ts" region="scrub" />
+
+- [`thumbnail`](/reference/thumbnail/#thumbnail) with `exact: false` takes the keyframe
+  before `at` instead of decoding up to the exact time.
+- [`frames`](/reference/frames-samples/#frames) with `keyframesOnly: true` is meant for very
+  fast scrubbing previews. Ask for the size and pixel format you'll use
+  (`width`, `maxSize`, `pixelFormat: "gray"`): FFmpeg converts while decoding, and smaller
+  frames cross into JavaScript faster.
+- Breaking out of `for await` stops and frees the decoder; nothing after that is decoded.
+- [`waveform`](/reference/waveform/#waveform) is cheap (2.3 ms for 1000 buckets in
+  Node.js), so computing it on demand is usually fine.
+
+## Smaller things
+
+- **`progressInterval`.** Progress comes at most every 100 ms by default. Raise it if your
+  handler does expensive work such as re-rendering.
+- **`faststart`.** MP4/MOV written to a path or memory get their index up front (default
+  `true`) so playback starts before a download ends. Set `false` when that doesn't matter
+  to you. Streamed outputs (a sink without `seek`) are fragmented MP4 instead.
+- **`logLevel`.** `"warning"` by default. Lower levels such as `"debug"` send far more lines
+  across to your `onLog`.
+- **`capabilities()`** is cached after the first call.
+
+<Aside type="tip">
+  Measure with production builds, the way the [benchmarks](/benchmarks/) were taken, and
+  compare medians of several runs: the first job also pays for loading.
+</Aside>

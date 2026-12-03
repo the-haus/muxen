@@ -1,0 +1,51 @@
+---
+title: Getting started
+description: "Pick your platform: Node.js, a browser bundler or React Native. The API is the same on all three."
+---
+import { LinkCard, CardGrid, Aside } from "@astrojs/starlight/components";
+
+ffmpeg-bindings is FFmpeg 9.1 as a library: a C++ core with three engines around it, and one TypeScript API over
+all of them. You install the API package and the engine for your platform, then call functions that take objects
+and return objects.
+
+<CardGrid>
+  <LinkCard title="Node.js" href="/start/node/" description="A native addon (Node-API). Paths, URLs, streams; VideoToolbox on macOS." />
+  <LinkCard title="Browsers and bundlers" href="/start/browser/" description="WebAssembly in Web Workers. Vite, webpack, Next.js; threads on isolated pages." />
+  <LinkCard title="React Native and Expo" href="/start/react-native/" description="A Nitro module for iOS and Android, with VideoToolbox and MediaCodec." />
+</CardGrid>
+
+## How the packages fit
+
+| Package | What it is |
+| --- | --- |
+| `@ffmpeg-bindings/ffmpeg` | The API, resolved to the right engine through `package.json` export conditions: `node` → the addon, `browser` (and `worker`, `deno`) → WebAssembly, `react-native` → the Nitro module. |
+| `@ffmpeg-bindings/node` | The Node.js engine. Its binary comes from an optional dependency for your platform (`@ffmpeg-bindings/node-<platform>-<arch>`). |
+| `@ffmpeg-bindings/wasm` | The browser engine: a worker script and two WebAssembly builds, threaded (`ffb-mt`) and single-threaded (`ffb-st`). |
+| `@ffmpeg-bindings/react-native` | The React Native engine, with prebuilt static libraries for iOS and Android. |
+| `@ffmpeg-bindings/shared` | The types, errors, presets and the API built over an engine. Installed with each engine; you don't add it yourself. |
+
+You can also depend on an engine package directly: they all export the same API, plus a few
+[engine-specific functions](/reference/engines/).
+
+## Requirements at a glance
+
+| | Minimum | Built and passing the conformance suite |
+| --- | --- | --- |
+| Node.js | 20 | macOS arm64; Linux x64 and arm64 (glibc), arm64 (musl). Windows isn't built yet. |
+| Browsers | WebAssembly with SIMD, module workers | Chromium, Firefox and WebKit, threaded and single-threaded |
+| React Native | 0.78 (new architecture), iOS 15.1, Android API 24 | iOS simulator, Android emulator |
+
+The WebAssembly modules are ~4.9 MB gzipped each.
+
+## The shape of every call
+
+Every function takes an input, which can be a path, a URL, a `File` or `Blob`, bytes, a stream or your own
+random-access reader, and an options object. Every function returns a promise of a plain result object; `frames` and
+`samples` return async iterators. Every options object takes the same [job options](/reference/jobs/): an
+`AbortSignal`, a progress callback, a log callback and a thread count. Every failure is a typed
+[error](/reference/errors/) with a stable `code`.
+
+<Aside type="tip">
+Want to see it before installing anything? The [playground](/playground/) runs the WebAssembly engine on a file of
+yours, in this browser.
+</Aside>

@@ -1,0 +1,71 @@
+---
+title: probe
+description: "probe(input): container, duration and every stream of a media file: codecs, sizes, rotation, frame rates, HDR, languages, tags and chapters."
+---
+import TypeTable from "../../../components/TypeTable.astro";
+import ApiFn from "../../../components/ApiFn.astro";
+import Snippet from "../../../components/Snippet.astro";
+import { Aside } from "@astrojs/starlight/components";
+
+Reads a media file's headers and describes it. Fast: in Node.js a probe takes about
+2 ms ([benchmarks](/benchmarks/)), and in the browser a `File` costs only the bytes of its header.
+
+<Snippet file="common/ref-probe.ts" />
+
+## Functions
+
+### probe
+
+<ApiFn name="probe" />
+
+Rejects with an [`InvalidInputError`](/reference/errors/#invalidinputerror) for anything that isn't media
+(garbage, an empty buffer) and an [`IoError`](/reference/errors/#ioerror) when the input can't be read.
+`video` and `audio` are the streams a player would pick; a cover picture is never `video`.
+
+## Types
+
+### ProbeOptions
+
+<TypeTable name="ProbeOptions" />
+
+### ProbeResult
+
+<TypeTable name="ProbeResult" />
+
+### ContainerInfo
+
+<TypeTable name="ContainerInfo" />
+
+### StreamInfo
+
+<TypeTable name="StreamInfo" />
+
+Narrow it on `type`:
+
+```text
+s.type === "video"  → VideoStreamInfo
+s.type === "audio"  → AudioStreamInfo
+otherwise           → OtherStreamInfo ("subtitle" | "data" | "attachment")
+```
+
+### StreamCommon
+
+Not exported by name: the fields every stream has, whatever its `type`.
+
+<TypeTable name="StreamCommon" />
+
+### VideoStreamInfo
+
+<TypeTable name="VideoStreamInfo" />
+
+### AudioStreamInfo
+
+<TypeTable name="AudioStreamInfo" />
+
+### OtherStreamInfo
+
+<TypeTable name="OtherStreamInfo" />
+
+### ChapterInfo
+
+<TypeTable name="ChapterInfo" />

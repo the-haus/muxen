@@ -1,0 +1,8 @@
+---
+// A function of the API (probe, transcode, configure…): its signature with
+// linked types and its documentation, from the sources.
+import TypeTable from "./TypeTable.astro";
+interface Props { name: string; hideDoc?: boolean }
+const { name, hideDoc } = Astro.props;
+---
+<TypeTable name={name} hideDoc={hideDoc} />

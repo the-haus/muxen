@@ -3,13 +3,14 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT=$(cd ../.. && pwd)
-source "$ROOT/.tools/emsdk/emsdk_env.sh" >/dev/null 2>&1
+source "${EMSDK:-$ROOT/.tools/emsdk}/emsdk_env.sh" >/dev/null 2>&1
+NINJA=$([ -x "$ROOT/.tools/py/bin/ninja" ] && echo "$ROOT/.tools/py/bin/ninja" || command -v ninja)
 export EMSDK_PYTHON=${EMSDK_PYTHON:-$(command -v python3.14 || command -v python3)}
 for v in ${1:-mt st}; do
   [ "$v" = all ] && set -- mt st && continue
-  emcmake cmake -S . -B "$ROOT/.build/wasm-binding-$v" -G Ninja -DCMAKE_MAKE_PROGRAM="$ROOT/.tools/py/bin/ninja" \
+  emcmake cmake -S . -B "$ROOT/.build/wasm-binding-$v" -G Ninja -DCMAKE_MAKE_PROGRAM="$NINJA" \
     -DCMAKE_BUILD_TYPE=Release -DFFB_VARIANT="$v" -DFFB_DEBUG="${FFB_DEBUG:-OFF}" >/dev/null
-  "$ROOT/.tools/py/bin/ninja" -C "$ROOT/.build/wasm-binding-$v"
+  "$NINJA" -C "$ROOT/.build/wasm-binding-$v"
   # Its Node-only imports run only under Node: tell bundlers to leave them alone.
   sed -i.bak -E 's#import\("(node:[a-z_/]+)"\)#import(/* webpackIgnore: true */ /* @vite-ignore */ "\1")#g' "wasm/ffb-$v.mjs" && rm "wasm/ffb-$v.mjs.bak"
   ls -la wasm/ffb-$v.*

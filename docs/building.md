@@ -11,7 +11,9 @@ corepack enable && pnpm install
 ```
 
 Tools: CMake ≥ 3.20, Ninja and Meson (`python3 -m venv .tools/py && .tools/py/bin/pip install meson ninja`),
-nasm (x86 targets), pkg-config. For WebAssembly, emsdk in `.tools/emsdk`; for
+nasm (x86 targets), pkg-config. For WebAssembly, emsdk 7.0.1 in `.tools/emsdk`
+(`git clone https://github.com/emscripten-core/emsdk .tools/emsdk && .tools/emsdk/emsdk install 7.0.1 && .tools/emsdk/emsdk activate 7.0.1`)
+or wherever `$EMSDK` points; for
 Android, the NDK in `~/Library/Android/sdk/ndk` or `$ANDROID_NDK_HOME`; for
 Apple targets, Xcode.
 
@@ -55,6 +57,12 @@ cmake -S core -B .build/core-macos -G Ninja -DCMAKE_BUILD_TYPE=Release && ninja 
 .build/core-macos/ffb probe fixtures/media/h264-aac.mp4
 .build/core-macos/ffb transcode in.mov -o out.mp4 --opts '{"video":{"codec":"h264","maxSize":1280}}'
 ```
+
+## Linux, in Docker
+
+`scripts/linux-docker.sh [glibc|musl]` builds FFmpeg and the addon in a Node.js
+container for this machine's architecture, runs the conformance suite there and
+copies the addon into `packages/node/npm/linux-<arch>[-musl]/`.
 
 ## Tests
 

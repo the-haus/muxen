@@ -34,7 +34,7 @@ function androidNdk() {
 export function emsdk() {
   const root = process.env.EMSDK || join(TOOLS, "emsdk");
   const em = join(root, "upstream/emscripten");
-  if (!existsSync(join(em, "emcc"))) throw new Error(`No Emscripten at ${em}: run scripts/bootstrap.sh`);
+  if (!existsSync(join(em, "emcc"))) throw new Error(`No Emscripten at ${em}: install emsdk 7.0.1 in .tools/emsdk or set EMSDK (see docs/building.md)`);
   return { root, em, node: process.execPath };
 }
 

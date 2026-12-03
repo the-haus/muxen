@@ -44,6 +44,8 @@ const FF_PREFIX = join(OUT, `ffmpeg-${values.profile}${gpl ? "-gpl" : ""}`);
 // ---------------------------------------------------------------------------
 
 const PATH = [join(TOOLS, "py/bin"), process.env.PATH].join(":");
+/** A build tool: from the local venv (.tools/py) if there is one, else from PATH. */
+const tool = (name) => (existsSync(join(TOOLS, "py/bin", name)) ? join(TOOLS, "py/bin", name) : name);
 
 function env(extra = {}) {
   const e = {
@@ -119,7 +121,7 @@ function cmake(lib, args) {
     // The toolchain (CMAKE_OSX_*, the NDK's, Emscripten's) carries arch and sysroot.
     `-DCMAKE_C_FLAGS=${cmakeFlags}`,
     `-DCMAKE_CXX_FLAGS=${cmakeFlags}`,
-    `-DCMAKE_MAKE_PROGRAM=${join(TOOLS, "py/bin/ninja")}`,
+    `-DCMAKE_MAKE_PROGRAM=${tool("ninja")}`,
     ...T.cmake,
     ...args,
   ];
@@ -164,13 +166,13 @@ ffb_threads = ${T.family === "wasm" && !T.threads ? "false" : "true"}
 function meson(lib, args) {
   const dir = freshDir(join(OUT, lib));
   const cross = T.meson ? ["--cross-file", mesonCrossFile()] : [];
-  run(join(TOOLS, "py/bin/meson"), [
+  run(tool("meson"), [
     "setup", dir, join(VENDOR, lib),
     `--prefix=${PREFIX}`, "--libdir=lib", "--buildtype=release", "--default-library=static", "-Db_staticpic=true",
     ...cross, ...args,
   ], { env: { CFLAGS: "", CXXFLAGS: "", LDFLAGS: "" } });
-  run(join(TOOLS, "py/bin/ninja"), ["-C", dir, "-j", JOBS]);
-  run(join(TOOLS, "py/bin/meson"), ["install", "-C", dir]);
+  run(tool("ninja"), ["-C", dir, "-j", JOBS]);
+  run(tool("meson"), ["install", "-C", dir]);
 }
 
 // ---------------------------------------------------------------------------

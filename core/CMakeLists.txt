@@ -61,8 +61,11 @@ target_include_directories(ffb_core
 file(READ "${FFB_FFMPEG_ROOT}/build.json" FFB_BUILD_INFO)
 configure_file(src/build_info.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/build_info.hpp" @ONLY)
 target_include_directories(ffb_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-# Link with every static flag pkg-config gives (-L, -l, -framework …). CMake
-# de-duplicates options, which would split "-framework X" pairs: join them.
+# Link with every static flag pkg-config gives. Libraries (-L, -l) go in as
+# link libraries, so they come after libffb_core.a on the command line: GNU ld
+# only takes from an archive what earlier objects asked for. Frameworks stay
+# options, joined ("-framework X"), or CMake's de-duplication splits the pairs.
+set(FFB_LINK_LIBS "")
 set(FFB_LINK_FLAGS "")
 set(_pending "")
 foreach(flag IN LISTS FFMPEG_STATIC_LDFLAGS)
@@ -71,11 +74,15 @@ foreach(flag IN LISTS FFMPEG_STATIC_LDFLAGS)
     set(_pending "")
   elseif(flag STREQUAL "-framework")
     set(_pending ON)
+  elseif(flag MATCHES "^-[lL]")
+    list(APPEND FFB_LINK_LIBS "${flag}")
   else()
     list(APPEND FFB_LINK_FLAGS "${flag}")
   endif()
 endforeach()
 set(FFB_LINK_FLAGS "${FFB_LINK_FLAGS}" CACHE INTERNAL "FFmpeg link flags")
+set(FFB_LINK_LIBS "${FFB_LINK_LIBS}" CACHE INTERNAL "FFmpeg link libraries")
+target_link_libraries(ffb_core INTERFACE ${FFB_LINK_LIBS})
 target_link_options(ffb_core INTERFACE ${FFB_LINK_FLAGS})
 if(MSVC)
   target_compile_options(ffb_core PRIVATE /W3 /O2)

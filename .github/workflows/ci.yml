@@ -1,0 +1,74 @@
+# Builds FFmpeg and the bindings, and runs the conformance suite on every engine
+# that a hosted runner can run: Node.js (Linux, macOS) and WebAssembly (Node and
+# Chromium, Firefox, WebKit). React Native is tested with the example app.
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+
+jobs:
+  node:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: linux-x64 }
+          - { os: ubuntu-24.04-arm, target: linux-arm64 }
+          - { os: macos-15, target: macos-arm64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Tools
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build meson nasm pkg-config zlib1g-dev; fi
+          if [ "$RUNNER_OS" = macOS ]; then brew install ninja meson nasm pkg-config; fi
+      - uses: actions/cache@v4
+        with:
+          path: |
+            vendor
+            .build/${{ matrix.target }}
+          key: ffmpeg-${{ matrix.target }}-${{ hashFiles('build/**', 'build/sources.json') }}
+      - run: node scripts/fetch-vendor.mjs
+      - run: node build/build.mjs ${{ matrix.target }}
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - run: pnpm --filter @ffmpeg-bindings/shared build
+      - working-directory: packages/node
+        run: |
+          npx cmake-js build --CDCMAKE_BUILD_TYPE=Release -G Ninja
+          pnpm build
+          pnpm test
+          node scripts/stage.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: addon-${{ matrix.target }}
+          path: packages/node/npm/*/ffb_node.node
+
+  wasm:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build meson pkg-config
+      - uses: mymindstorm/setup-emsdk@v14
+        with: { version: 7.0.1 }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            vendor
+            .build/wasm-mt
+            .build/wasm-st
+          key: ffmpeg-wasm-${{ hashFiles('build/**', 'build/sources.json') }}
+      - run: node scripts/fetch-vendor.mjs
+      - run: node build/build.mjs wasm-mt && node build/build.mjs wasm-st
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - run: pnpm --filter @ffmpeg-bindings/shared build
+      - working-directory: packages/wasm
+        run: |
+          ./build.sh mt && ./build.sh st
+          pnpm build
+          pnpm test
+          npx playwright install --with-deps chromium firefox webkit
+          pnpm test:browser

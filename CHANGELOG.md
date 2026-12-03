@@ -2,6 +2,30 @@
 
 All notable changes to Muxen.
 
+## Unreleased
+
+- Web: H.264 through WebCodecs. With `video: { hardware: "prefer" }` (or
+  `"require"`), `@muxen/web` encodes H.264 into MP4/MOV/Matroska with the
+  browser's `VideoEncoder` (hardware where there is one): the frames come out
+  of the WebAssembly decoders and filter graphs, the packets go back into the
+  WebAssembly muxer (faststart, audio, metadata as before). Same timestamps,
+  frame count and keyframe interval as the WebAssembly encoder, BT.709 colour
+  tags; an encoder that reorders frames (B-frames, as Firefox's can) gets
+  decode timestamps from the core. `"prefer"` falls back to the WebAssembly encoder where
+  WebCodecs is missing or can't encode the size; `result.video.encoder` is
+  `"webcodecs"` when it did the work. Threaded and single-threaded builds,
+  from a page or a Worker; frames wait on `encodeQueueSize`, an `AbortSignal`
+  stops the encoder. `configure({ webCodecs: false })` turns it off. In
+  headless Chromium (software encoder) the reference edit plan (1080×1920,
+  8.8 s) takes 19.3 s threaded and 54.1 s single-threaded, against 17.5 s and
+  51.0 s with the WebAssembly encoder (18.9 s and 53.9 s on 0.2.0): the filter
+  graph dominates.
+- `hardware: "require"` now fails with `UnsupportedError` when no hardware
+  encoder can be had, as documented, instead of falling back to software for
+  codecs the hardware table lists.
+- Core: transcodes run step by step (`ffb::openTranscode`, a
+  `TranscodeSession`), so an engine can encode the video outside the core.
+
 ## 0.2.0 (2026-12-03)
 
 - The main package is `@muxen/media` (npm refused the unscoped name `muxen`,

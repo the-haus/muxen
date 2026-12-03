@@ -429,6 +429,7 @@ class Engine {
   void convertSubtitle(SubtitleConversion& c, AVPacket* pkt, double cut, std::optional<double> stop);
   int64_t offsetUs_ = 0;          // where the current segment starts in the output
   int64_t segmentEndUs_ = 0;      // furthest end written in this segment
+  int64_t videoEndUs_ = 0;        // end of the last video frame encoded
   double totalDuration_ = 0;
   std::unique_ptr<ProgressMeter> meter_;
   double lastTime_ = 0;
@@ -446,6 +447,7 @@ class Engine {
   void encodeAudio(AVFrame* frame);
   void queueAudio(AVFrame* frame, int64_t pts);
   void padAudioTo(int64_t pts);
+  void padVideoTo(int64_t us);
   void sendAudio(bool flush);
   void drainEncoder(AVCodecContext* enc, AVStream* st);
   void sendFrame(AVCodecContext* enc, AVStream* st, AVFrame* frame, const char* what);
@@ -1078,7 +1080,12 @@ void Engine::queueAudio(AVFrame* frame, int64_t pts) {
 
 void Engine::padAudioTo(int64_t pts) {
   int64_t queuedEnd = audio_.nextPts + av_audio_fifo_size(audio_.fifo);
-  if (!audio_.started) { audio_.nextPts = pts; audio_.started = true; return; }
+  if (!audio_.started) {
+    // No audio yet (a join that starts with a silent input): silence from the start.
+    audio_.nextPts = 0;
+    audio_.started = true;
+    queuedEnd = 0;
+  }
   int64_t missing = pts - queuedEnd;
   auto silent = makeFrame();
   while (missing > 0) {
@@ -1093,6 +1100,31 @@ void Engine::padAudioTo(int64_t pts) {
     av_frame_unref(silent.get());
     missing -= n;
     sendAudio(false);
+  }
+}
+
+// Black frames up to `us` (output time): a joined input with no video.
+void Engine::padVideoTo(int64_t us) {
+  if (!video_.enc || video_.palette || video_.frameRate.num <= 0) return;
+  int64_t step = av_rescale_q(1, av_inv_q(video_.frameRate), AV_TIME_BASE_Q);
+  if (step <= 0 || videoEndUs_ + step / 2 >= us) return;
+  auto black = makeFrame();
+  black->format = video_.pixFmt;
+  black->width = video_.width;
+  black->height = video_.height;
+  black->color_range = video_.enc->color_range;
+  black->colorspace = video_.enc->colorspace;
+  check(job_, av_frame_get_buffer(black.get(), 0), Code::Internal, "black frame");
+  ptrdiff_t lines[4] = {black->linesize[0], black->linesize[1], black->linesize[2], black->linesize[3]};
+  check(job_, av_image_fill_black(black->data, lines, video_.pixFmt, video_.enc->color_range, video_.width, video_.height),
+        Code::Internal, "black frame");
+  AVRational tb = video_.enc->time_base;
+  while (videoEndUs_ + step / 2 < us) {
+    job_.throwIfCancelled();
+    black->pts = av_rescale_q(videoEndUs_, AV_TIME_BASE_Q, tb);
+    black->duration = av_rescale_q(step, AV_TIME_BASE_Q, tb);
+    encodeVideo(black.get());
+    videoEndUs_ += step;
   }
 }
 
@@ -1202,6 +1234,7 @@ void Engine::runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const S
       filtered->pts = av_rescale_q(pts, tb, video_.enc->time_base) + av_rescale_q(offsetUs, AV_TIME_BASE_Q, video_.enc->time_base);
       filtered->duration = av_rescale_q(filtered->duration, tb, video_.enc->time_base);
       segmentEndUs_ = std::max(segmentEndUs_, end);
+      videoEndUs_ = std::max(videoEndUs_, end);
       encodeVideo(filtered.get());
       av_frame_unref(filtered.get());
     }
@@ -1359,7 +1392,7 @@ Result Engine::run() {
   bool coverOnly = false;
   if (vIdx >= 0 && (first.fmt->streams[vIdx]->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
     const std::string& vc = opt_.video.codec;
-    if (!vc.empty() && vc != "copy")
+    if (!vc.empty() && vc != "copy" && !multi)
       throw Error(Code::NoStream, "the input has no video, only a cover picture (use thumbnail() to get it)");
     std::string n = of->name;
     if (!multi && (isMovFamily(of) || n == "mp3" || n == "flac")) coverIdx = vIdx;
@@ -1368,17 +1401,32 @@ Result Engine::run() {
   }
   if (opt_.video.stream >= 0 && vIdx < 0 && !coverOnly) throw Error(Code::NoStream, "stream " + std::to_string(opt_.video.stream) + " is not a video stream");
   if (opt_.audio.stream >= 0 && aIdx < 0) throw Error(Code::NoStream, "stream " + std::to_string(opt_.audio.stream) + " is not an audio stream");
+  // Joining: the encoders are set up from the first input that has each kind
+  // (an audio-only input may come first; inputs without it get black/silence).
+  size_t vFile = 0, aFile = 0;
+  if (multi && vIdx < 0 && opt_.video.enabled && of->video_codec != AV_CODEC_ID_NONE && std::string(of->name) != "image2") {
+    for (size_t k = 1; k < files.size() && vIdx < 0; k++) {
+      int idx = files[k]->bestStream(AVMEDIA_TYPE_VIDEO);
+      if (idx >= 0 && !(files[k]->fmt->streams[idx]->disposition & AV_DISPOSITION_ATTACHED_PIC)) { vIdx = idx; vFile = k; }
+    }
+  }
+  if (multi && aIdx < 0 && opt_.audio.enabled && of->audio_codec != AV_CODEC_ID_NONE && std::string(of->name).rfind("image2", 0) != 0) {
+    for (size_t k = 1; k < files.size() && aIdx < 0; k++) {
+      int idx = files[k]->bestStream(AVMEDIA_TYPE_AUDIO);
+      if (idx >= 0) { aIdx = idx; aFile = k; }
+    }
+  }
   if (opt_.video.explicitlyRequested && opt_.video.enabled && vIdx < 0 && !coverOnly && of->video_codec != AV_CODEC_ID_NONE)
-    throw Error(Code::NoStream, "the input has no video");
+    throw Error(Code::NoStream, multi ? "none of the inputs has video" : "the input has no video");
   if (vIdx < 0 && aIdx < 0 && coverIdx < 0) throw Error(Code::NoStream, "nothing to write: the input has no video or audio this format can hold");
 
   if (vIdx >= 0) {
-    AVStream* st = first.fmt->streams[vIdx];
+    AVStream* st = files[vFile]->fmt->streams[vIdx];
     int64_t px = static_cast<int64_t>(st->codecpar->width) * st->codecpar->height;
     if (opt_.limits.maxPixels && px > *opt_.limits.maxPixels) throw Error(Code::Limit, "the video has more pixels than limits.maxPixels");
-    planVideo(first, vIdx, opt_.segments[0], multi);
+    planVideo(*files[vFile], vIdx, opt_.segments[vFile], multi);
   }
-  if (aIdx >= 0) planAudio(first, aIdx, opt_.segments[0], multi);
+  if (aIdx >= 0) planAudio(*files[aFile], aIdx, opt_.segments[aFile], multi);
   AVStream* coverOut = nullptr;
   if (coverIdx >= 0 && first.fmt->streams[coverIdx]->attached_pic.size > 0) {
     AVStream* ist = first.fmt->streams[coverIdx];
@@ -1437,10 +1485,10 @@ Result Engine::run() {
     av_dict_set(&out_->fmt->metadata, k.c_str(), val.is_null() ? nullptr : (val.is_string() ? val.get<std::string>() : val.dump()).c_str(), 0);
   av_dict_set(&out_->fmt->metadata, "encoder", nullptr, 0);
   if (vIdx >= 0 && opt_.metadataMode != "strip") {
-    if (auto* l = av_dict_get(first.fmt->streams[vIdx]->metadata, "language", nullptr, 0)) av_dict_set(&video_.st->metadata, "language", l->value, 0);
+    if (auto* l = av_dict_get(files[vFile]->fmt->streams[vIdx]->metadata, "language", nullptr, 0)) av_dict_set(&video_.st->metadata, "language", l->value, 0);
   }
   if (aIdx >= 0 && opt_.metadataMode != "strip") {
-    if (auto* l = av_dict_get(first.fmt->streams[aIdx]->metadata, "language", nullptr, 0)) av_dict_set(&audio_.st->metadata, "language", l->value, 0);
+    if (auto* l = av_dict_get(files[aFile]->fmt->streams[aIdx]->metadata, "language", nullptr, 0)) av_dict_set(&audio_.st->metadata, "language", l->value, 0);
   }
 
   // Chapters (with "keep"): of a single input, shifted and clipped like its trim.
@@ -1487,10 +1535,13 @@ Result Engine::run() {
 
   for (size_t i = 0; i < files.size(); i++) {
     InputFile& in = *files[i];
-    int vi = vIdx >= 0 ? in.bestStream(AVMEDIA_TYPE_VIDEO, i == 0 ? opt_.video.stream : -1) : -1;
-    int ai = aIdx >= 0 ? in.bestStream(AVMEDIA_TYPE_AUDIO, i == 0 ? opt_.audio.stream : -1) : -1;
+    int vi = video_.st ? in.bestStream(AVMEDIA_TYPE_VIDEO, i == 0 ? opt_.video.stream : -1) : -1;
+    if (vi >= 0 && (in.fmt->streams[vi]->disposition & AV_DISPOSITION_ATTACHED_PIC)) vi = -1;  // a cover is no video
+    int ai = audio_.st ? in.bestStream(AVMEDIA_TYPE_AUDIO, i == 0 ? opt_.audio.stream : -1) : -1;
     segmentEndUs_ = offsetUs_;
     runSegment(i, in, vi, ai, opt_.segments[i]);
+    // A joined input with no video: black, as long as its audio.
+    if (multi && segmentEndUs_ > offsetUs_) padVideoTo(segmentEndUs_);
     if (audio_.enc && segmentEndUs_ > offsetUs_) {
       // Keep the audio as long as the video: silence where this input had none
       // (or less than its video).

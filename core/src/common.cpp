@@ -274,14 +274,19 @@ InputFile::InputFile(Job& j, const Input& input, bool findStreamInfo) : job(j) {
       av_freep(&avio_->buffer);
       avio_context_free(&avio_);
     }
+    // A cancelled read looks like the end of the file to the probe.
+    job.throwIfCancelled();
     if (ret == AVERROR_INVALIDDATA || ret == AVERROR_EOF)
       throw Error(Code::InvalidInput, "not a media file FFmpeg can read (" + averrString(ret) + ")", ret);
     check(job, ret, Code::InvalidInput, "can't open the input");
   }
   if (findStreamInfo) ret = avformat_find_stream_info(fmt, nullptr);
-  if (ret < 0) {
+  // find_stream_info() takes a cancelled read for the end of the input and
+  // returns what it has: a cancelled job must not go on as if it had a file.
+  if (ret < 0 || job.cancelled()) {
     // The destructor doesn't run for a constructor that throws.
     try {
+      job.throwIfCancelled();
       check(job, ret, Code::InvalidInput, "can't read the streams");
     } catch (...) {
       release();

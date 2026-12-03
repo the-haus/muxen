@@ -119,6 +119,8 @@ Result waveform(Job& job, const Input& input, const std::string& options) {
       break;
     }
   }
+  // A cancelled read ends the loop like the end of the file.
+  job.throwIfCancelled();
   if (curN > 0) { peak.push_back(curPeak); sumsq.push_back(curSq); counts.push_back(curN); }
 
   // Fold the fine bins into `buckets`.

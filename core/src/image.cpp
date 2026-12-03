@@ -213,6 +213,7 @@ Result thumbnail(Job& job, const Input& input, const std::string& options) {
     feed(candidate);
     if (!got) { (void)av_buffersrc_add_frame(g.src, nullptr); tryPull(); }
   }
+  job.throwIfCancelled();  // a cancelled read ends the loop like the end of the file
   if (!got) throw Error(Code::InvalidInput, "no frame could be decoded");
 
   int quality100 = quality;

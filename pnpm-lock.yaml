@@ -85,12 +85,12 @@ importers:
 
   examples/web:
     dependencies:
+      '@muxen/muxen':
+        specifier: workspace:*
+        version: link:../../packages/muxen
       '@muxen/web':
         specifier: workspace:*
         version: link:../../packages/web
-      muxen:
-        specifier: workspace:*
-        version: link:../../packages/muxen
     devDependencies:
       playwright:
         specifier: 1.65.2

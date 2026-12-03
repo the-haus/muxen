@@ -2,7 +2,7 @@
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "paths": {
-      "muxen": ["../../../packages/muxen/src/node.ts"],
+      "@muxen/muxen": ["../../../packages/muxen/src/node.ts"],
       "@muxen/core": ["../../../packages/shared/src/index.ts"],
       "@muxen/node": ["../../../packages/node/src/index.ts"],
       "@muxen/web": ["../../../packages/web/src/index.ts"]

@@ -20,12 +20,12 @@ docs. `pnpm docs:check` fails if an exported name is missing here.
 ## Import
 
 ```bash
-npm install muxen @muxen/node            # Node.js
-npm install muxen @muxen/web            # browsers
-npm install muxen @muxen/react-native react-native-nitro-modules   # React Native
+npm install @muxen/muxen @muxen/node            # Node.js
+npm install @muxen/muxen @muxen/web            # browsers
+npm install @muxen/muxen @muxen/react-native react-native-nitro-modules   # React Native
 ```
 
-`muxen` picks the engine through `package.json` export conditions (`node`, `browser`, `react-native`).
+`@muxen/muxen` picks the engine through `package.json` export conditions (`node`, `browser`, `react-native`).
 Or import an engine package directly; they all export the same API, plus a few [engine-specific
 functions](/reference/engines/).
 

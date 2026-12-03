@@ -1,4 +1,4 @@
-import { concat, transcode } from "muxen";
+import { concat, transcode } from "@muxen/muxen";
 declare const a: string, b: string, c: string;
 // ---cut---
 // #region upload

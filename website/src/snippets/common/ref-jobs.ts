@@ -1,4 +1,4 @@
-import { seconds, transcode } from "muxen";
+import { seconds, transcode } from "@muxen/muxen";
 // ---cut---
 // #region job
 const controller = new AbortController();

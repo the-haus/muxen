@@ -1,4 +1,4 @@
-import { samples, type InputSource } from "muxen";
+import { samples, type InputSource } from "@muxen/muxen";
 declare function transcribe(pcm: Float32Array): Promise<string>;
 declare function send(pcm: Int16Array): void;
 // ---cut---

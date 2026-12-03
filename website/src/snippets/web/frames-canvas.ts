@@ -1,4 +1,4 @@
-import { frames } from "muxen";
+import { frames } from "@muxen/muxen";
 // ---cut---
 // RGBA frames straight onto a canvas: no <video> element, no codec support needed in the browser.
 const reader = frames(file, { fps: 10, maxSize: 480 });

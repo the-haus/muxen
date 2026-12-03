@@ -1,4 +1,4 @@
-import { concat, extractAudio, remux, transcode, trim } from "muxen";
+import { concat, extractAudio, remux, transcode, trim } from "@muxen/muxen";
 declare const a: string, b: string, c: string;
 // ---cut---
 // #region transcode

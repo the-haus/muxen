@@ -19,7 +19,7 @@ has them. No `ffmpeg` binary, no command lines, no temp files.
 ---
 
 ```ts
-import { probe, transcode, thumbnail, waveform } from "muxen";
+import { probe, transcode, thumbnail, waveform } from "@muxen/muxen";
 
 const info = await probe(input);                 // a path, URL, File/Blob, bytes or stream
 console.log(info.duration, info.video?.width, info.video?.rotation);
@@ -34,7 +34,7 @@ const poster = await thumbnail(input, { width: 640, format: "webp" });
 const { peaks } = await waveform(input, { buckets: 200 });
 ```
 
-The same code runs everywhere. `muxen` picks the engine:
+The same code runs everywhere. `@muxen/muxen` picks the engine:
 
 | Where | Engine | Package |
 | --- | --- | --- |
@@ -65,9 +65,9 @@ The same code runs everywhere. `muxen` picks the engine:
 ## Install
 
 ```bash
-npm install muxen @muxen/node            # Node.js
-npm install muxen @muxen/web            # browsers
-npm install muxen @muxen/react-native react-native-nitro-modules   # React Native
+npm install @muxen/muxen @muxen/node            # Node.js
+npm install @muxen/muxen @muxen/web            # browsers
+npm install @muxen/muxen @muxen/react-native react-native-nitro-modules   # React Native
 ```
 
 Or depend on the engine package directly; they all export the same API. The

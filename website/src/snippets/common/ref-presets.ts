@@ -1,4 +1,4 @@
-import { presets, transcode } from "muxen";
+import { presets, transcode } from "@muxen/muxen";
 // ---cut---
 // As is:
 await transcode(input, { ...presets.web });

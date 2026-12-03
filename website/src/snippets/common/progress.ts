@@ -1,4 +1,4 @@
-import { transcode } from "muxen";
+import { transcode } from "@muxen/muxen";
 // ---cut---
 // #region progress
 await transcode(input, {

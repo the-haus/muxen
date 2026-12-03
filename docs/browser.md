@@ -87,3 +87,11 @@ to fail fast instead of running out.
 `capabilities()` lists the codecs this browser's WebCodecs can encode in
 hardware (`webCodecs`). The FFmpeg encoders are always available; WebCodecs
 acceleration for H.264 is planned.
+
+## Files for filter graphs
+
+`transcode({ inputs, graph, files })` writes each of `files` (a LUT, a
+curves preset) into the module's in-memory file system for the job, under a
+directory of its own, and removes it after; the graph names it `{name}`. Its
+bytes are copied into the worker once, so keep these small (a 33³ `.cube` is
+~1 MB).

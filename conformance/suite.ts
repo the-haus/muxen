@@ -7,6 +7,7 @@
  */
 
 import type { Api, InputSource } from "../packages/shared/src/index.js";
+import { editPlan } from "./edit-plan";  // no extension: Metro resolves .ts only so
 
 export interface Harness {
   describe(name: string, fn: () => void): void;
@@ -78,6 +79,20 @@ async function redCorner(api: Api, input: InputSource) {
   }
   return null;
 }
+
+/** The colour at (x, y) of a 64-pixel-wide copy of the frame on screen at `time`. */
+async function pixelAt(api: Api, input: InputSource, time: number, x: number, y: number): Promise<[number, number, number]> {
+  let last: [number, number, number] | null = null;
+  for await (const f of api.frames(input, { pixelFormat: "rgb24", width: 64 })) {
+    if (f.time > time + 1e-3 && last) break;
+    const o = (y * f.width + x) * 3;
+    last = [f.data[o]!, f.data[o + 1]!, f.data[o + 2]!];
+  }
+  return last!;
+}
+
+const isRed = ([r, g, b]: number[]) => r! > 180 && g! < 70 && b! < 70;
+const isGreen = ([r, g, b]: number[]) => g! > 180 && r! < 70 && b! < 70;
 
 export function conformance(api: Api, h: Harness) {
   const { describe, it, expect, fixture, bytes } = h;
@@ -326,6 +341,31 @@ export function conformance(api: Api, h: Harness) {
         if (++n === 3) break;
       }
       expect(n).toBe(3);
+    });
+    run("seeks a reader, forward, back and after the end", async () => {
+      const reader = api.frames(fixture("h264-aac.mp4"), { pixelFormat: "gray", width: 32 });
+      expect((await reader.next()).value.time).toBeCloseTo(0, 3);
+      await reader.seek(3);
+      expect((await reader.next()).value.time).toBeCloseTo(3, 2);
+      expect((await reader.next()).value.time).toBeCloseTo(3 + 1 / 30, 2);
+      await reader.seek("0:01.5");
+      expect((await reader.next()).value.time).toBeCloseTo(1.5, 2);
+      let n = 0;
+      for await (const _ of { [Symbol.asyncIterator]: () => reader }) n++;  // to the end, without closing
+      expect(n).toBe(104);
+      await reader.seek(4.9);
+      const f = await reader.next();
+      expect(f.done).toBe(false);
+      expect(f.value.time).toBeGreaterThan(4.89);
+      await reader.close();
+      await rejectsWith(expect, reader.seek(1), InvalidArgumentError);
+      const s = api.samples(fixture("stereo.wav"), { channels: 1, end: 2 });
+      await s.seek(1.25);
+      const c = await s.next();
+      expect(c.value.time).toBeCloseTo(1.25, 3);
+      await s.seek(2.5);  // past `end`: nothing
+      expect((await s.next()).done).toBe(true);
+      await s.close();
     });
     run("yields PCM chunks", async () => {
       let total = 0;
@@ -617,6 +657,192 @@ export function conformance(api: Api, h: Harness) {
       await rejectsWith(expect, api.transcode(fixture("h264-aac.mp4"), { limits: { maxOutputBytes: 740000 } }), LimitError);
       const r = await api.transcode(fixture("h264-aac.mp4"), { limits: { maxOutputBytes: 750000 } });
       expect(r.data!.length).toBeLessThanOrEqual(750000);
+    });
+  });
+
+  describe("filter graphs", () => {
+    const cube = (rgb: string) => new TextEncoder().encode(`LUT_3D_SIZE 2\n${`${rgb}\n`.repeat(8)}`);
+    run("overlays a second input for part of the time (enable=between)", async () => {
+      const r = await api.transcode({
+        inputs: [fixture("h264-aac.mp4"), { input: fixture("still.png"), loop: true, duration: 5 }],
+        graph: "[1:v]scale=128:72,lutrgb=r=0:g=255:b=0[logo];[0:v][logo]overlay=0:0:enable='between(t,1,3)'[v]",
+        map: { video: "[v]", audio: "[0:a]" },
+        video: { codec: "h264", maxSize: 640, preset: "fastest" },
+      });
+      expect(r.duration).toBeCloseTo(5, 1);
+      expect([r.video?.width, r.video?.height]).toEqual([640, 360]);
+      expect(r.audio?.codec).toBe("aac");
+      expect(isGreen(await pixelAt(api, r.data!, 2, 2, 2))).toBe(true);
+      expect(isGreen(await pixelAt(api, r.data!, 0.5, 2, 2))).toBe(false);
+      expect(isGreen(await pixelAt(api, r.data!, 4, 2, 2))).toBe(false);
+    });
+    run("mixes audio and pads it with silence (amix, anullsrc)", async () => {
+      // 3 s of tone mixed with 5 s of silence: 5 s of audio, silent after 3 s.
+      const r = await api.transcode({
+        inputs: [fixture("h264-aac.mp4"), fixture("stereo.wav")],
+        graph: "anullsrc=r=48000:cl=stereo,atrim=duration=5[s];[1:a][s]amix=inputs=2:duration=longest:normalize=0[a]",
+        map: { video: "[0:v]", audio: "[a]" },
+        video: { codec: "h264", maxSize: 320, preset: "fastest" },
+        audio: { codec: "aac" },
+      });
+      expect(r.duration).toBeCloseTo(5, 1);
+      expect(r.audio?.channels).toBe(2);
+      const w = await api.waveform(r.data!, { buckets: 10 });
+      expect(w.duration).toBeCloseTo(5, 1);
+      expect(w.peaks[2]!).toBeGreaterThan(0.3);
+      expect(w.peaks[8]!).toBeLessThan(0.01);
+    });
+    run("joins three trimmed segments, each with its own filters (concat)", async () => {
+      const src = fixture("h264-aac.mp4");
+      const r = await api.transcode({
+        inputs: [{ input: src, start: 0, end: 1 }, { input: src, start: 2, end: 3 }, { input: src, start: 4, end: 4.5 }],
+        graph: "[0:v]hflip[v0];[1:v]hue=s=0[v1];[2:v]lutrgb=r=255:g=0:b=0[v2];" +
+          "[v0][0:a][v1][1:a][v2][2:a]concat=n=3:v=1:a=1[v][a]",
+        video: { codec: "h264", maxSize: 320, preset: "fastest" },
+      });
+      expect(r.duration).toBeGreaterThan(2.45);
+      expect(r.duration).toBeLessThan(2.55);
+      expect(r.video?.frames).toBe(75);
+      const [gr, gg, gb] = await pixelAt(api, r.data!, 1.5, 20, 20);
+      expect(Math.abs(gr - gg) + Math.abs(gg - gb)).toBeLessThan(12);  // the middle one is grey
+      expect(isRed(await pixelAt(api, r.data!, 2.2, 20, 20))).toBe(true);
+      const back = await api.probe(r.data!);
+      expect(back.duration!).toBeCloseTo(2.5, 1);
+    });
+    run("changes speed (setpts, atempo) with progress measured on the output", async () => {
+      const seen: number[] = [];
+      const r = await api.transcode({
+        inputs: [fixture("h264-aac.mp4")],
+        graph: "[0:v]setpts=PTS/2[v];[0:a]atempo=2[a]",
+        video: { codec: "h264", maxSize: 320, preset: "fastest" },
+        progressInterval: 0,
+        onProgress: (p) => seen.push(p.ratio),
+      });
+      expect(r.duration).toBeGreaterThan(2.4);
+      expect(r.duration).toBeLessThan(2.6);
+      const back = await api.probe(r.data!);
+      expect(back.audio?.duration!).toBeCloseTo(2.5, 1);
+      expect(seen.length).toBeGreaterThan(2);
+      expect(seen.at(-1)).toBe(1);
+      expect(seen.some((x) => x > 0.2 && x < 0.95)).toBe(true);
+      for (let i = 1; i < seen.length; i++) expect(seen[i]!).toBeGreaterThanOrEqual(seen[i - 1]! - 0.05);
+      // With the output's length given, it's measured against that.
+      const hinted: Array<{ ratio: number; duration: number }> = [];
+      await api.transcode({
+        inputs: [fixture("h264-aac.mp4")],
+        graph: "[0:v]setpts=PTS/2[v];[0:a]atempo=2[a]",
+        duration: 2.5,
+        video: { codec: "h264", maxSize: 160, preset: "fastest" },
+        progressInterval: 0,
+        onProgress: (p) => hinted.push({ ratio: p.ratio, duration: p.duration }),
+      });
+      expect(hinted.every((p) => p.duration === 2.5)).toBe(true);
+      expect(hinted.at(-1)!.ratio).toBe(1);
+    });
+    run("reads a LUT passed as bytes (lut3d with a generated .cube)", async () => {
+      const r = await api.transcode({
+        inputs: [{ input: fixture("h264-aac.mp4"), end: 1 }],
+        files: { "looks/red.cube": cube("1 0 0") },
+        graph: "[0:v]lut3d=file={looks/red.cube}[v]",
+        map: { video: "[v]", audio: false },
+        video: { codec: "h264", maxSize: 160, preset: "fastest" },
+      });
+      expect(r.audio).toBeNull();
+      expect(isRed(await pixelAt(api, r.data!, 0.5, 30, 20))).toBe(true);
+      // The same graph string, a second file: each job has its own copies.
+      const g = await api.transcode({
+        inputs: [{ input: fixture("h264-aac.mp4"), end: 1 }],
+        files: { "looks/red.cube": cube("0 1 0") },
+        graph: "[0:v]lut3d=file={looks/red.cube}[v]",
+        video: { codec: "h264", maxSize: 160, preset: "fastest" },
+        audio: false,
+      });
+      expect(isGreen(await pixelAt(api, g.data!, 0.5, 30, 20))).toBe(true);
+    });
+    run("cross-fades two clips (xfade, acrossfade)", async () => {
+      const src = fixture("h264-aac.mp4");
+      const r = await api.transcode({
+        inputs: [{ input: src, end: 3 }, { input: src, start: 1, end: 4 }],
+        graph: "[0:v]fps=30,format=yuv420p[a];[1:v]fps=30,format=yuv420p[b];[a][b]xfade=transition=fade:duration=1:offset=2[v];" +
+          "[0:a][1:a]acrossfade=d=1[x]",
+        map: { video: "[v]", audio: "[x]" },
+        video: { codec: "h264", maxSize: 320, preset: "fastest" },
+      });
+      expect(r.duration).toBeGreaterThan(4.9);
+      expect(r.duration).toBeLessThan(5.1);
+      expect(r.video?.frames).toBe(150);
+      const back = await api.probe(r.data!);
+      expect(back.audio?.duration!).toBeCloseTo(5, 1);
+    });
+    run("turns a looped PNG into a moving picture (zoompan)", async () => {
+      const r = await api.transcode({
+        inputs: [{ input: fixture("still.png"), loop: true, duration: 2, fps: 25 }],
+        graph: "[0:v]zoompan=z='min(zoom+0.02,2)':d=1:s=320x240:fps=25[v]",
+        video: { codec: "h264", preset: "fastest" },
+      });
+      expect(r.duration).toBeCloseTo(2, 1);
+      expect(r.video?.frames).toBe(50);
+      expect([r.video?.width, r.video?.height]).toEqual([320, 240]);
+      expect(r.audio).toBeNull();
+      const first = await api.thumbnail(r.data!, { at: 0, width: 32, format: "png" });
+      const last = await api.thumbnail(r.data!, { at: 1.9, width: 32, format: "png" });
+      expect(first.data.some((b, i) => b !== last.data[i])).toBe(true);  // it moves (the device runner has no .not)
+    });
+    run("a still picture without loop is one frame; the output's duration cuts", async () => {
+      const r = await api.transcode({
+        inputs: [fixture("still.jpg"), fixture("stereo.wav")],
+        graph: "[0:v]zoompan=d=75:s=320x240:fps=25[v]",
+        map: { video: "[v]", audio: "[1:a]" },
+        duration: 2,
+        video: { codec: "h264", preset: "fastest" },
+      });
+      expect(r.duration).toBeGreaterThan(1.95);
+      expect(r.duration).toBeLessThan(2.1);
+      expect(r.video?.frames).toBe(50);
+    });
+    run("rejects bad graphs, labels and files with typed errors", async () => {
+      const src = fixture("h264-aac.mp4");
+      await rejectsWith(expect, api.transcode({ inputs: [src], graph: "[0:v]no_such_filter[v]" }), InvalidArgumentError);
+      await rejectsWith(expect, api.transcode({ inputs: [src], graph: "[2:v]null[v]" }), InvalidArgumentError);
+      await rejectsWith(expect, api.transcode({ inputs: [fixture("stereo.wav")], graph: "[0:v]null[v]" }), NoStreamError);
+      await rejectsWith(expect, api.transcode({ inputs: [src], graph: "[0:v]null[v]", map: { video: "[nope]" } }), InvalidArgumentError);
+      await rejectsWith(expect, api.transcode({ inputs: [{ input: fixture("still.png"), loop: true }] }), InvalidArgumentError);
+      await rejectsWith(expect, api.transcode({ inputs: [src], files: { "../x.cube": new Uint8Array(1) }, graph: "[0:v]null[v]" }), InvalidArgumentError);
+      await rejectsWith(expect, api.transcode({ inputs: [src], graph: "[0:v]null[v]", video: "copy" }), InvalidArgumentError);
+    });
+    run("renders an editor's real plan (xfade, overlays, lut3d, zoompan, rotate, grading)", async () => {
+      const files: Record<string, Uint8Array> = {};
+      for (const id of editPlan.luts) files[`looks/${id}.cube`] = cube("0.9 0.5 0.2");
+      const pictures = ["still.jpg", "still.png"];
+      const r = await api.transcode({
+        inputs: editPlan.inputs.map((i) =>
+          i.kind === "clip" ? { input: fixture("h264-aac.mp4"), start: i.startMs / 1000, end: i.endMs / 1000 }
+          : i.kind === "photo" ? { input: fixture("still.jpg"), loop: true, fps: 30, duration: (i.endMs - i.startMs) / 1000 }
+          : { input: fixture(pictures[1]!) }),
+        files,
+        graph: editPlan.graph,
+        map: { video: "[vout]", audio: "[aout]" },
+        duration: editPlan.durationMs / 1000,
+        video: { codec: "h264", fps: 30, preset: "fastest" },
+        audio: { codec: "aac", sampleRate: 48000, channels: 2 },
+      });
+      expect([r.video?.width, r.video?.height]).toEqual([1080, 1920]);
+      expect(r.duration).toBeGreaterThan(8.75);
+      expect(r.duration).toBeLessThan(8.9);
+      expect(r.video?.frames).toBe(264);
+      expect(r.audio?.channels).toBe(2);
+      const back = await api.probe(r.data!);
+      expect(back.duration!).toBeCloseTo(8.8, 1);
+    }, 300_000);
+    run("several thumbnails from one opening are the ones taken one by one", async () => {
+      const times = [3.2, 0.4, 0.5, 0.5, 4.9, 2.0, 2.1];
+      const many = await api.thumbnails(fixture("h264-aac.mp4"), { times, width: 96 });
+      expect(many).toHaveLength(times.length);
+      for (let i = 0; i < times.length; i++) {
+        const one = await api.thumbnail(fixture("h264-aac.mp4"), { at: times[i], width: 96 });
+        expect(many[i]!.time).toBeCloseTo(one.time!, 3);
+        expect(many[i]!.data).toEqual(one.data);
+      }
     });
   });
 

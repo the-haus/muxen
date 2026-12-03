@@ -6,6 +6,8 @@
 // Some files can't be bundled under their own extension: Metro takes .ts for
 // source code, and Android release builds turn images into drawables with no
 // file path. Those are bundled with an extra ".bin" and keep their real name.
+// Android release builds also name each raw resource by its stem alone, so
+// files that share a stem (voice.m4a, voice.opus) are bundled as stem-ext.ext.
 import { copyFileSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -17,8 +19,11 @@ const OPAQUE = /\.(ts|png|jpe?g|gif|webp)$/i;
 rmSync(dst, { recursive: true, force: true });
 mkdirSync(dst, { recursive: true });
 const names = readdirSync(src).filter((n) => !n.startsWith(".")).sort();
+const stem = (n) => n.replace(/\..*$/, "");
+const shared = new Set(names.map(stem).filter((s, i, all) => all.indexOf(s) !== i));
 const lines = names.map((n) => {
-  const file = OPAQUE.test(n) ? `${n}.bin` : n;
+  let file = shared.has(stem(n)) ? n.replace(/\.([^.]+)$/, "-$1.$1") : n;
+  if (OPAQUE.test(n)) file += ".bin";
   copyFileSync(join(src, n), join(dst, file));
   return `  ${JSON.stringify(n)}: require(${JSON.stringify(`../assets/fixtures/${file}`)}),`;
 });

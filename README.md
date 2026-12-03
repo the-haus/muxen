@@ -57,7 +57,7 @@ The same code runs everywhere. `@muxen/media` picks the engine:
   error (`InvalidInputError`, `NoStreamError`, …), never a crash; `limits` cap
   duration, pixels and output size; everything takes an `AbortSignal`.
 - **Tested the same way everywhere.** One conformance suite
-  ([`conformance/suite.ts`](conformance/suite.ts), 60 tests over 43 media
+  ([`conformance/suite.ts`](conformance/suite.ts), 71 tests over 43 media
   fixtures) runs against every engine: Node.js; WebAssembly under Node and in
   Chromium, Firefox and WebKit, threaded and not; React Native on the iOS
   simulator and an Android emulator.
@@ -82,8 +82,9 @@ Android. Windows isn't built yet.
 | `probe(input)` | container, duration, every stream: codec, size, rotation, display size, frame rate, HDR, bit depth, languages, tags, chapters |
 | `transcode(input, options)` | to MP4, MOV, WebM, MKV, MP3, M4A, Ogg/Opus, WAV, FLAC, GIF, …: scale (`maxSize`, `width`/`height`, `fit`), trim (`start`/`end`, frame-exact), frame rate, quality or bitrate, hardware or software, metadata keep/strip/set, limits, progress |
 | `concat(inputs, options)` | join different files (sizes, codecs, rates) into one |
+| `transcode({ inputs, graph, map })` | several inputs through one FFmpeg filter graph: overlays, mixes, cross-fades, speed, LUTs, still pictures looped into video ([below](#filter-graphs)) |
 | `remux`, `trim`, `extractAudio` | the common jobs, named |
-| `thumbnail(input, options)` / `thumbnails` | JPEG, PNG or WebP at a time (or a representative frame), several at once |
+| `thumbnail(input, options)` / `thumbnails` | JPEG, PNG or WebP at a time (or a representative frame), several at once from one opening of the input |
 | `waveform(input, { buckets })` | peaks and RMS per bucket, for drawing |
 | `frames(input, options)` | async iterator of decoded frames (RGBA, RGB, gray, YUV), at a rate, scaled |
 | `samples(input, options)` | async iterator of PCM (`Float32Array` or `Int16Array`), resampled, in chunks |
@@ -93,6 +94,51 @@ Inputs: a path, `file:`/`http(s):` URL (read by range), `Uint8Array`/`ArrayBuffe
 `Blob`/`File`, a `ReadableStream` or async iterable, or a random-access source.
 Outputs: memory (`result.data`), a path, a writable stream or callback (MP4 is
 then fragmented), or a browser `FileSystemFileHandle`.
+
+## Filter graphs
+
+Pass one object to `transcode` to run several inputs through one FFmpeg
+filter graph, in `-filter_complex` syntax:
+
+```ts
+const result = await transcode({
+  inputs: [
+    { input: clip, start: 2, end: 8 },                 // [0:v] [0:a], trimmed, upright
+    { input: logo, loop: true, duration: 6, fps: 30 }, // a PNG repeated as video: [1:v]
+    music,                                             // [2:a]
+  ],
+  graph:
+    "[0:v]lut3d=file={looks/neon.cube}[g];" +
+    "[g][1:v]overlay=W-w-24:24:enable='between(t,1,4)'[v];" +
+    "[2:a]volume=0.3[m];[0:a][m]amix=inputs=2:duration=first[a]",
+  map: { video: "[v]", audio: "[a]" },      // or an input's stream: "[0:a]"; false for none
+  files: { "looks/neon.cube": cubeBytes },  // bytes, a Blob or a path: {looks/neon.cube} in the graph
+  duration: 6,                              // cut here; progress is measured against it
+  video: { codec: "h264", maxSize: 1280 },
+  audio: { codec: "aac" },
+  onProgress: (p) => (bar.value = p.ratio),
+});
+```
+
+- Inputs are numbered from 0; every graph input needs a label: `[N:v]`,
+  `[N:a]`, `[N:v:K]` (the K-th video stream) or `[N:K]` (stream K). Each
+  stream arrives upright, with square pixels, deinterlaced, SDR, starting at 0
+  after its input's `start`.
+- `loop` (with `duration`) repeats an input: a still picture at `fps`
+  (default 30), a clip from `start` again. Without `loop` a picture is one
+  frame, which `zoompan=d=…` turns into many.
+- `files` are written to a private temporary directory for the job (on the
+  web, to the module's memory) and removed after: the same graph string works
+  in Node.js, browsers and React Native.
+- `video` and `audio` encode the mapped outputs as for one input (size,
+  `fit`, `fps`, codec, quality…); streams can't be copied, and subtitles and
+  chapters aren't written. Without `duration`, progress is estimated from how
+  far the inputs are read.
+- The `standard` build has the filters editors use (`overlay`, `amix`,
+  `concat`, `xfade`, `acrossfade`, `zoompan`, `lut3d`, `curves`, `blend`,
+  `colorchannelmixer`, `colorbalance`, `vignette`, `noise`, `unsharp`,
+  `rotate`, `tpad`, `atempo`…); `capabilities().filters` lists them. `eq` is
+  GPL-only: use `hue`, `curves`, `colorlevels` or `lutrgb` in LGPL builds.
 
 ## Performance
 

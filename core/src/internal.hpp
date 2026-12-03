@@ -283,10 +283,14 @@ class ProgressMeter {
   ProgressMeter(Job& job, double duration);
   void update(double time, int64_t frames, int64_t bytes, bool force = false);
   double duration() const { return duration_; }
+  /// When the output's length isn't known up front: the share of the work
+  /// done, in [0, 1]. The ratio is this, the duration extrapolated from it.
+  void setEstimate(double done) { estimate_ = std::clamp(done, 0.0, 1.0); }
 
  private:
   Job& job_;
   double duration_;
+  double estimate_ = -1;
   int64_t start_;
   int64_t last_ = 0;
 };
@@ -322,6 +326,8 @@ struct Graph {
   bool eof = false;
 };
 
+/// An empty graph whose filters run their slices on the job's threads.
+Graph newGraph(Job& job);
 /// buffer|abuffer → chain → buffersink|abuffersink. An empty chain passes through.
 /// `colorspace`/`range` ≥ 0 make the sink (and so the graph) deliver frames
 /// with that matrix and range: what the encoder's tags say.

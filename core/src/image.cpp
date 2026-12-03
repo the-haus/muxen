@@ -114,11 +114,26 @@ Result thumbnail(Job& job, const Input& input, const std::string& options) {
 
   double duration = in.duration();
   double base = in.fmt->start_time != AV_NOPTS_VALUE ? static_cast<double>(in.fmt->start_time) / AV_TIME_BASE : 0;
-  double at = 0;
-  if (auto t = optTime(o, "at")) at = *t;
-  else if (duration > 0) at = std::min(duration * 0.1, 10.0);  // past a fade-in, early enough to be cheap
-  if (duration > 0 && at > duration) at = duration;  // past the end: the last frame
-  if (at < 0) throw Error(Code::InvalidArgument, "at must be ≥ 0");
+  // One picture (`at`), or several from this one opening (`times` / `count`).
+  bool many = o.contains("times") || o.contains("count");
+  std::vector<double> times;
+  if (o.contains("times")) {
+    if (!o["times"].is_array()) throw Error(Code::InvalidArgument, "times must be an array");
+    for (const auto& t : o["times"]) times.push_back(parseTime(t, "times"));
+  } else if (o.contains("count")) {
+    int count = optInt(o, "count", 1, 1000).value_or(8);
+    double d = duration > 0 ? duration : 0;
+    for (int i = 0; i < count; i++) times.push_back(count == 1 ? d / 2 : d * (0.05 + (0.9 * i) / (count - 1)));
+  } else {
+    double at = 0;
+    if (auto t = optTime(o, "at")) at = *t;
+    else if (duration > 0) at = std::min(duration * 0.1, 10.0);  // past a fade-in, early enough to be cheap
+    times.push_back(at);
+  }
+  for (double& at : times) {
+    if (at < 0) throw Error(Code::InvalidArgument, "at must be ≥ 0");
+    if (duration > 0 && at > duration) at = duration;  // past the end: the last frame
+  }
   bool exact = opt<bool>(o, "exact", true);
   bool representative = opt<bool>(o, "representative", false);
   bool autoRotate = opt<bool>(o, "autoRotate", true);
@@ -127,10 +142,6 @@ Result thumbnail(Job& job, const Input& input, const std::string& options) {
 
   CodecPtr dec = openDecoder(job, st);
   if (!exact) dec->skip_frame = AVDISCARD_NONKEY;
-
-  if (!cover && at > 0) {
-    seekBefore(job, in.fmt, idx, base + at);
-  }
 
   int rot = autoRotate && !cover ? InputFile::rotation(st) : 0;
   int sw = dec->width, sh = dec->height;
@@ -152,58 +163,105 @@ Result thumbnail(Job& job, const Input& input, const std::string& options) {
   chain.push_back("setsar=1");
   chain.push_back(std::string("format=") + av_get_pix_fmt_name(ic.pix));
 
+  // The end of the stream, for the half second before it that decodes whole.
+  double streamEnd = NAN;
+  if (st->duration != AV_NOPTS_VALUE && st->duration > 0) {
+    double stStart = st->start_time != AV_NOPTS_VALUE ? toSeconds(st->start_time, st->time_base) : base;
+    streamEnd = stStart + toSeconds(st->duration, st->time_base);
+  } else if (duration > 0) {
+    streamEnd = base + duration;
+  }
+  const bool skipNonRef = exact && !cover;
+  const int64_t first = in.fmt->start_time != AV_NOPTS_VALUE ? in.fmt->start_time : 0;
+
+  // Decoding state, kept from one picture to the next.
   auto frame = makeFrame();
   auto out = makeFrame();
   auto pkt = makePacket();
-  Graph g;
-  bool built = false;
-  bool got = false;
-  double gotTime = 0;
-  const double target = base + at;
-
-  auto tryPull = [&]() {
-    int r = av_buffersink_get_frame(g.sink, out.get());
-    if (r >= 0) { got = true; return true; }
-    if (r != AVERROR(EAGAIN) && r != AVERROR_EOF) check(job, r, Code::Internal, "filtering the picture");
-    return false;
-  };
-  auto feed = [&](AVFrame* f) {
-    if (!built) {
-      g = buildGraph(job, "buffer", videoSourceArgs(dec.get(), st->time_base), "buffersink", joinFilters(chain));
-      built = true;
-    }
-    check(job, av_buffersrc_add_frame_flags(g.src, f, AV_BUFFERSRC_FLAG_KEEP_REF), Code::Internal, "filter input");
-    return tryPull();
-  };
-
-  AVFrame* candidate = nullptr;  // the last frame before `target`, used if nothing reaches it
-  auto lastBefore = makeFrame();
+  auto lastBefore = makeFrame();  // the last frame before the target: on screen at it, if nothing starts exactly there
+  FramePtr pending;               // decoded but not yet looked at
   bool haveLast = false;
-  // On the way to `target` (seeking lands on the keyframe before it), frames no
-  // other frame refers to can't be the picture and can't change it: don't
-  // decode them. The last half second before the target, or before the end of
-  // the stream, decodes whole, so the "last frame before" fallback sees them all.
-  double skipBefore = target - 0.5;
-  if (st->duration != AV_NOPTS_VALUE && st->duration > 0) {
-    double stStart = st->start_time != AV_NOPTS_VALUE ? toSeconds(st->start_time, st->time_base) : base;
-    skipBefore = std::min(skipBefore, stStart + toSeconds(st->duration, st->time_base) - 0.5);
-  } else if (duration > 0) {
-    skipBefore = std::min(skipBefore, base + duration - 0.5);
-  } else {
-    skipBefore = -1;
-  }
-  const bool skipNonRef = exact && !cover;
-  while (!got) {
-    job.throwIfCancelled();
-    int ret = av_read_frame(in.fmt, pkt.get());
-    bool eof = ret < 0;
-    if (!eof && pkt->stream_index != idx) { av_packet_unref(pkt.get()); continue; }
-    if (skipNonRef) skipNonRefBefore(dec.get(), eof ? nullptr : pkt.get(), st, skipBefore);
-    ret = avcodec_send_packet(dec.get(), eof ? nullptr : pkt.get());
-    av_packet_unref(pkt.get());
-    while (!got) {
-      int r = avcodec_receive_frame(dec.get(), frame.get());
-      if (r < 0) break;
+  bool demuxEof = false;
+  bool decodedAny = false;
+  double skipBefore = -1;
+  double lastFed = -INFINITY;     // stream time of the frame the previous picture came from
+
+  // The next decoded frame of the stream; false at its end.
+  auto nextFrame = [&](AVFrame* f) {
+    if (pending) {
+      av_frame_move_ref(f, pending.get());
+      pending.reset();
+      return true;
+    }
+    while (true) {
+      job.throwIfCancelled();
+      int r = avcodec_receive_frame(dec.get(), f);
+      if (r >= 0) return true;
+      if (r == AVERROR_EOF || demuxEof) return false;
+      int ret = av_read_frame(in.fmt, pkt.get());
+      if (ret < 0) {
+        demuxEof = true;
+        if (skipNonRef) skipNonRefBefore(dec.get(), nullptr, st, skipBefore);
+        avcodec_send_packet(dec.get(), nullptr);
+        continue;
+      }
+      if (pkt->stream_index != idx) { av_packet_unref(pkt.get()); continue; }
+      if (skipNonRef) skipNonRefBefore(dec.get(), pkt.get(), st, skipBefore);
+      avcodec_send_packet(dec.get(), pkt.get());
+      av_packet_unref(pkt.get());
+    }
+  };
+
+  struct Picture { std::vector<uint8_t> bytes; int width, height; double time; };
+  auto grab = [&](double at, bool firstGrab) -> Picture {
+    const double target = base + at;
+    // Within two seconds ahead of the last picture, decoding on is cheaper than seeking.
+    bool onward = !firstGrab && !cover && !representative && decodedAny && target >= lastFed - 1e-3 && target - lastFed <= 2.0;
+    if (!firstGrab && !onward) {
+      avcodec_flush_buffers(dec.get());
+      pending.reset();
+      haveLast = false;
+      demuxEof = false;
+      if (cover || !seekBefore(job, in.fmt, idx, target) || target - static_cast<double>(first) / AV_TIME_BASE < 1.0) {
+        // seekBefore leaves the reader where it is near the start: rewind.
+        if (avformat_seek_file(in.fmt, -1, INT64_MIN, first, first, 0) < 0 && !(in.fmt->iformat->flags & AVFMT_NO_BYTE_SEEK))
+          avformat_seek_file(in.fmt, -1, 0, 0, 0, AVSEEK_FLAG_BYTE);
+      }
+    } else if (firstGrab && !cover && at > 0) {
+      seekBefore(job, in.fmt, idx, target);
+    }
+    if (!onward) haveLast = false;
+    // On the way to `target`, frames no other frame refers to can't be the
+    // picture and can't change it: don't decode them. The last half second
+    // before the target, or before the end of the stream, decodes whole.
+    skipBefore = std::isfinite(streamEnd) ? std::min(target - 0.5, streamEnd - 0.5) : -1;
+
+    Graph g;
+    bool built = false, got = false;
+    double gotTime = at;
+    auto tryPull = [&]() {
+      int r = av_buffersink_get_frame(g.sink, out.get());
+      if (r >= 0) { got = true; return true; }
+      if (r != AVERROR(EAGAIN) && r != AVERROR_EOF) check(job, r, Code::Internal, "filtering the picture");
+      return false;
+    };
+    auto feed = [&](AVFrame* f) {
+      if (!built) {
+        g = buildGraph(job, "buffer", videoSourceArgs(dec.get(), st->time_base), "buffersink", joinFilters(chain));
+        built = true;
+      }
+      lastFed = toSeconds(f->best_effort_timestamp, st->time_base);
+      check(job, av_buffersrc_add_frame_flags(g.src, f, AV_BUFFERSRC_FLAG_KEEP_REF), Code::Internal, "filter input");
+      if (f != lastBefore.get()) {
+        av_frame_unref(lastBefore.get());
+        av_frame_ref(lastBefore.get(), f);
+      }
+      haveLast = true;  // the frame fed stays on screen until the next one starts
+      return tryPull();
+    };
+
+    while (!got && nextFrame(frame.get())) {
+      decodedAny = true;
       double t = toSeconds(frame->best_effort_timestamp, st->time_base);
       // The frame on screen at `target`: the last one that starts at or before it.
       bool hit = cover || !exact || !std::isfinite(t) || std::fabs(t - target) <= 1e-3;
@@ -211,7 +269,11 @@ Result thumbnail(Job& job, const Input& input, const std::string& options) {
       if (hit || past) {
         if (past && haveLast && !hit) {
           haveLast = false;
-          if (feed(lastBefore.get())) { av_frame_unref(frame.get()); break; }
+          if (feed(lastBefore.get())) {
+            pending = makeFrame();  // the next picture may want it
+            av_frame_move_ref(pending.get(), frame.get());
+            break;
+          }
         }
         gotTime = std::isfinite(t) ? t - base : at;
         feed(frame.get());
@@ -222,34 +284,62 @@ Result thumbnail(Job& job, const Input& input, const std::string& options) {
       }
       av_frame_unref(frame.get());
     }
-    if (eof) break;
-  }
-  if (!got && built) {
-    (void)av_buffersrc_add_frame(g.src, nullptr);
-    tryPull();
-  }
-  if (!got && haveLast) {
-    // `at` was past the last frame we could decode: use that last frame.
-    gotTime = toSeconds(lastBefore->best_effort_timestamp, st->time_base) - base;
-    candidate = lastBefore.get();
-    feed(candidate);
-    if (!got) { (void)av_buffersrc_add_frame(g.src, nullptr); tryPull(); }
-  }
-  job.throwIfCancelled();  // a cancelled read ends the loop like the end of the file
-  if (!got) throw Error(Code::InvalidInput, "no frame could be decoded");
-  // The time of the frame taken (with `representative`, the one the filter chose).
-  if (out->pts != AV_NOPTS_VALUE) gotTime = out->pts * av_q2d(av_buffersink_get_time_base(g.sink)) - base;
+    if (!got && built) {
+      (void)av_buffersrc_add_frame(g.src, nullptr);
+      tryPull();
+    }
+    if (!got && haveLast && !built) {
+      // `at` was past the last frame we could decode: use that last frame.
+      gotTime = toSeconds(lastBefore->best_effort_timestamp, st->time_base) - base;
+      feed(lastBefore.get());
+      if (!got) { (void)av_buffersrc_add_frame(g.src, nullptr); tryPull(); }
+    }
+    job.throwIfCancelled();  // a cancelled read ends the loop like the end of the file
+    if (!got) throw Error(Code::InvalidInput, "no frame could be decoded");
+    // The time of the frame taken (with `representative`, the one the filter chose).
+    if (out->pts != AV_NOPTS_VALUE) gotTime = out->pts * av_q2d(av_buffersink_get_time_base(g.sink)) - base;
+    Picture p{encodeImage(job, out.get(), ic, quality), out->width, out->height, std::max(0.0, gotTime)};
+    av_frame_unref(out.get());
+    return p;
+  };
 
-  int quality100 = quality;
-  std::vector<uint8_t> bytes = encodeImage(job, out.get(), ic, quality100);
+  auto describe = [&](const Picture& p) {
+    json r = json::object();
+    r["width"] = p.width;
+    r["height"] = p.height;
+    r["format"] = ic.format;
+    r["mimeType"] = ic.mime;
+    r["time"] = cover ? json(nullptr) : json(p.time);
+    r["size"] = p.bytes.size();
+    return r;
+  };
+
+  if (!many) {
+    Picture p = grab(times[0], true);
+    json r = describe(p);
+    return {dumpJson(r), std::move(p.bytes)};
+  }
+  // In order of time, so the reader mostly moves forward; answered in the order asked.
+  std::vector<size_t> order(times.size());
+  for (size_t i = 0; i < order.size(); i++) order[i] = i;
+  std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return times[a] < times[b]; });
+  std::vector<Picture> pics(times.size());
+  std::optional<size_t> cached;  // cover art, and repeated times: one picture
+  for (size_t k = 0; k < order.size(); k++) {
+    size_t i = order[k];
+    if (cached && (cover || times[i] == times[*cached])) { pics[i] = pics[*cached]; continue; }
+    pics[i] = grab(times[i], k == 0);
+    cached = i;
+  }
+  json images = json::array();
+  std::vector<uint8_t> all;
+  for (auto& p : pics) {
+    images.push_back(describe(p));
+    all.insert(all.end(), p.bytes.begin(), p.bytes.end());
+  }
   json r = json::object();
-  r["width"] = out->width;
-  r["height"] = out->height;
-  r["format"] = ic.format;
-  r["mimeType"] = ic.mime;
-  r["time"] = cover ? json(nullptr) : json(std::max(0.0, gotTime));
-  r["size"] = bytes.size();
-  return {dumpJson(r), std::move(bytes)};
+  r["images"] = images;
+  return {dumpJson(r), std::move(all)};
 }
 
 }  // namespace ffb

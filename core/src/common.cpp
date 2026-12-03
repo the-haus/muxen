@@ -689,7 +689,14 @@ void ProgressMeter::update(double time, int64_t frames, int64_t bytes, bool forc
   p.time = std::max(0.0, time);
   p.duration = duration_;
   p.ratio = duration_ > 0 ? std::clamp(p.time / duration_, 0.0, 1.0) : -1;
-  if (force && duration_ > 0) p.ratio = 1;
+  if (duration_ <= 0 && estimate_ >= 0) {
+    p.ratio = estimate_;
+    p.duration = estimate_ > 0.02 ? std::max(p.time, p.time / estimate_) : 0;
+  }
+  if (force && (duration_ > 0 || estimate_ >= 0)) {
+    p.ratio = 1;
+    if (duration_ <= 0) p.duration = p.time;
+  }
   p.frames = frames;
   p.fps = wall > 0 ? frames / wall : 0;
   p.speed = wall > 0 ? p.time / wall : 0;
@@ -850,8 +857,7 @@ class SlicePool {
   int threads_;
 };
 
-Graph buildGraph(Job& job, const std::string& srcName, const std::string& srcArgs, const std::string& sinkName,
-                 const std::string& chain, int colorspace, int range) {
+Graph newGraph(Job& job) {
   Graph g;
   g.graph.reset(avfilter_graph_alloc());
   if (!g.graph) throw Error(Code::Internal, "out of memory");
@@ -863,6 +869,12 @@ Graph buildGraph(Job& job, const std::string& srcName, const std::string& srcArg
     g.graph->opaque = g.pool.get();
     g.graph->execute = &SlicePool::execute;
   }
+  return g;
+}
+
+Graph buildGraph(Job& job, const std::string& srcName, const std::string& srcArgs, const std::string& sinkName,
+                 const std::string& chain, int colorspace, int range) {
+  Graph g = newGraph(job);
   JobScope scope(job);
   int ret = avfilter_graph_create_filter(&g.src, avfilter_get_by_name(srcName.c_str()), "in", srcArgs.c_str(), nullptr, g.graph.get());
   check(job, ret, Code::Internal, "filter source (" + srcArgs + ")");
@@ -909,6 +921,9 @@ std::string videoSourceArgs(const AVCodecContext* dec, AVRational tb) {
   AVColorRange range = safeColorRange(dec->color_range);
   if (cs != AVCOL_SPC_UNSPECIFIED) args += ":colorspace=" + std::to_string(cs);
   if (range != AVCOL_RANGE_UNSPECIFIED) args += ":range=" + std::to_string(range);
+  // Decoders tag frames with it: a source that doesn't know it warns on every graph.
+  if (dec->chroma_sample_location > AVCHROMA_LOC_UNSPECIFIED && dec->chroma_sample_location < AVCHROMA_LOC_NB)
+    args += ":chroma_location=" + std::to_string(dec->chroma_sample_location);
   return args;
 }
 

@@ -112,7 +112,7 @@ Result thumbnail(Job& job, const Input& input, const std::string& options) {
   double at = 0;
   if (auto t = optTime(o, "at")) at = *t;
   else if (duration > 0) at = std::min(duration * 0.1, 10.0);  // past a fade-in, early enough to be cheap
-  if (duration > 0 && at >= duration) at = std::max(0.0, duration - 0.05);
+  if (duration > 0 && at > duration) at = duration;  // past the end: the last frame
   if (at < 0) throw Error(Code::InvalidArgument, "at must be ≥ 0");
   bool exact = opt<bool>(o, "exact", true);
   bool representative = opt<bool>(o, "representative", false);
@@ -184,8 +184,14 @@ Result thumbnail(Job& job, const Input& input, const std::string& options) {
       int r = avcodec_receive_frame(dec.get(), frame.get());
       if (r < 0) break;
       double t = toSeconds(frame->best_effort_timestamp, st->time_base);
-      bool reached = cover || !exact || !std::isfinite(t) || t + 1e-3 >= target;
-      if (reached) {
+      // The frame on screen at `target`: the last one that starts at or before it.
+      bool hit = cover || !exact || !std::isfinite(t) || std::fabs(t - target) <= 1e-3;
+      bool past = !std::isfinite(t) || t > target + 1e-3;
+      if (hit || past) {
+        if (past && haveLast && !hit) {
+          haveLast = false;
+          if (feed(lastBefore.get())) { av_frame_unref(frame.get()); break; }
+        }
         gotTime = std::isfinite(t) ? t - base : at;
         feed(frame.get());
       } else {
@@ -209,6 +215,8 @@ Result thumbnail(Job& job, const Input& input, const std::string& options) {
     if (!got) { (void)av_buffersrc_add_frame(g.src, nullptr); tryPull(); }
   }
   if (!got) throw Error(Code::InvalidInput, "no frame could be decoded");
+  // The time of the frame taken (with `representative`, the one the filter chose).
+  if (out->pts != AV_NOPTS_VALUE) gotTime = out->pts * av_q2d(av_buffersink_get_time_base(g.sink)) - base;
 
   int quality100 = quality;
   std::vector<uint8_t> bytes = encodeImage(job, out.get(), ic, quality100);

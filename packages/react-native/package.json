@@ -52,7 +52,9 @@
     "nitro.json",
     "*.podspec",
     "scripts",
-    "prebuilt",
+    "prebuilt/MuxenCore.xcframework",
+    "prebuilt/android/*/libMuxenCore.a",
+    "prebuilt/include",
     "README.md"
   ],
   "scripts": {

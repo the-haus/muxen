@@ -23,7 +23,7 @@ export default function App() {
 
   useEffect(() => {
     const add = (label: string, value: string, ok = true) => {
-      console.log(`[ffb] ${ok ? "OK" : "FAIL"} ${label}: ${value}`);
+      console.log(`[muxen] ${ok ? "OK" : "FAIL"} ${label}: ${value}`);
       setRows((r) => [...r, { label, value, ok }]);
     };
     (async () => {
@@ -51,7 +51,7 @@ export default function App() {
           video: { codec: "h264", maxSize: 480 },
           onProgress: (p) => setProgress(p.ratio),
           logLevel: "warning",
-          onLog: ({ level, message }) => console.log(`[ffb-log] ${level} ${message.trim()}`),
+          onLog: ({ level, message }) => console.log(`[muxen-log] ${level} ${message.trim()}`),
         });
         return `${r.video?.encoder} ${r.video?.width}×${r.video?.height}, ${r.duration.toFixed(2)} s, ${(r.data!.length / 1024).toFixed(0)} KB`;
       });
@@ -65,12 +65,12 @@ export default function App() {
         return `${w.peaks.length} buckets, max peak ${Math.max(...w.peaks).toFixed(2)}`;
       });
       const results = await runConformance(api, (r) => {
-        console.log(`[ffb] ${r.ok ? "PASS" : "FAIL"} ${r.name} (${r.ms} ms)${r.error ? " — " + r.error : ""}`);
+        console.log(`[muxen] ${r.ok ? "PASS" : "FAIL"} ${r.name} (${r.ms} ms)${r.error ? " — " + r.error : ""}`);
         setTests((t) => [...t, r]);
       });
       setSuiteDone(true);
-      console.log(`[ffb] SUITE ${results.filter((r) => r.ok).length}/${results.length} passed`);
-      console.log("[ffb] DONE");
+      console.log(`[muxen] SUITE ${results.filter((r) => r.ok).length}/${results.length} passed`);
+      console.log("[muxen] DONE");
     })();
   }, []);
 

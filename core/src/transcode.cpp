@@ -1187,6 +1187,9 @@ void Engine::runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const S
     AVPacket* pkt = pkt_.get();
     AVStream* st = fmt->streams[pkt->stream_index];
     if (st == vst && vdec && !videoDone) {
+      // The trim filter drops what is before the cut; the half second before
+      // it decodes whole (timestamps may jitter around it).
+      if (seg.start && *seg.start > 0) skipNonRefBefore(vdec.get(), pkt, vst, cut - 0.5);
       decodeInto(vdec.get(), pkt, vg, true);
     } else if (st == ast && adec && !audioDone) {
       decodeInto(adec.get(), pkt, ag, false);

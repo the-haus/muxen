@@ -191,10 +191,7 @@ Result thumbnail(Job& job, const Input& input, const std::string& options) {
     int ret = av_read_frame(in.fmt, pkt.get());
     bool eof = ret < 0;
     if (!eof && pkt->stream_index != idx) { av_packet_unref(pkt.get()); continue; }
-    if (skipNonRef) {
-      double pt = eof || pkt->pts == AV_NOPTS_VALUE ? NAN : toSeconds(pkt->pts, st->time_base);
-      dec->skip_frame = std::isfinite(pt) && pt < skipBefore ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
-    }
+    if (skipNonRef) skipNonRefBefore(dec.get(), eof ? nullptr : pkt.get(), st, skipBefore);
     ret = avcodec_send_packet(dec.get(), eof ? nullptr : pkt.get());
     av_packet_unref(pkt.get());
     while (!got) {

@@ -71,8 +71,8 @@ npm install muxen @muxen/react-native react-native-nitro-modules   # React Nativ
 ```
 
 Or depend on the engine package directly; they all export the same API. The
-WebAssembly modules are ~4.9 MB gzipped each. Built and passing the conformance suite: Node.js on macOS arm64 and Linux
-(x64 and arm64, glibc; arm64, musl); WebAssembly; React Native on iOS and
+WebAssembly modules are ~4.9 MB gzipped each. Built and passing the conformance suite: Node.js on macOS (arm64, x64) and Linux
+(x64 and arm64, glibc 2.35+ and musl); WebAssembly; React Native on iOS and
 Android. Windows isn't built yet.
 
 ## What it does

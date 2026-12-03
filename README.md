@@ -67,10 +67,9 @@ npm install @ffmpeg-bindings/ffmpeg @ffmpeg-bindings/react-native react-native-n
 ```
 
 Or depend on the engine package directly; they all export the same API. The
-WebAssembly modules are ~4.9 MB gzipped each. Built and tested so far: macOS
-arm64 (Node.js), iOS (device and simulator), Android (arm64, armv7, x86_64,
-x86), WebAssembly. Linux and Windows build with the same scripts on those
-systems ([building](docs/building.md)); prebuilt packages for them come with CI.
+WebAssembly modules are ~4.9 MB gzipped each. Built and passing the conformance suite: Node.js on macOS arm64 and Linux
+(x64 and arm64, glibc; arm64, musl); WebAssembly; React Native on iOS and
+Android. Windows isn't built yet.
 
 ## What it does
 

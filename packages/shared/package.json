@@ -1,6 +1,6 @@
 {
   "name": "@muxen/core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Muxen's shared TypeScript API, types and errors, used by every Muxen engine. One FFmpeg API for web, React Native and Node.",
   "keywords": [
     "ffmpeg",

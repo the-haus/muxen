@@ -2,8 +2,10 @@
 
 All notable changes to Muxen.
 
-## Unreleased
+## 0.2.0 (2026-12-03)
 
+- The main package is `@muxen/media` (npm refused the unscoped name `muxen`,
+  so 0.1.0 shipped without it). It picks the engine for the platform, as before.
 - `transcode({ inputs, graph, map, files, duration })`: several inputs through
   one FFmpeg filter graph (`-filter_complex`) into one output: overlays,
   mixes, concat of trimmed and filtered segments, speed changes, cross-fades,

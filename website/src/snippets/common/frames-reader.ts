@@ -1,4 +1,4 @@
-import { frames } from "muxen";
+import { frames } from "@muxen/media";
 // ---cut---
 // #region basics
 const reader = frames(input, { fps: 5, width: 320 });   // RGBA by default, 5 per second, 320 wide

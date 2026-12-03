@@ -1,4 +1,4 @@
-import { thumbnail, thumbnails } from "muxen";
+import { thumbnail, thumbnails } from "@muxen/media";
 declare const strip: HTMLCanvasElement;
 // ---cut---
 // #region img

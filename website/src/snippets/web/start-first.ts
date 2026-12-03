@@ -1,4 +1,4 @@
-import { probe, thumbnail, transcode } from "muxen";
+import { probe, thumbnail, transcode } from "@muxen/media";
 declare const picker: HTMLInputElement;
 declare const progress: HTMLProgressElement;
 // ---cut---

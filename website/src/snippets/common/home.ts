@@ -1,4 +1,4 @@
-import { probe, transcode, thumbnail, waveform } from "muxen";
+import { probe, transcode, thumbnail, waveform } from "@muxen/media";
 // ---cut---
 const info = await probe(input);                 // a path, URL, File/Blob, bytes or stream
 console.log(info.duration, info.video?.width, info.video?.rotation);

@@ -1,4 +1,4 @@
-import { canEncode, capabilities, transcode } from "muxen";
+import { canEncode, capabilities, transcode } from "@muxen/media";
 // ---cut---
 const caps = await capabilities();
 console.log(caps.engine, caps.ffmpeg, caps.license);

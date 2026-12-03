@@ -1,4 +1,4 @@
-import { FFmpegError, InvalidInputError, LimitError, transcode } from "muxen";
+import { FFmpegError, InvalidInputError, LimitError, transcode } from "@muxen/media";
 declare function tooLong(): void;
 declare function notAVideo(): void;
 // ---cut---

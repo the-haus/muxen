@@ -196,7 +196,7 @@ jobs:
           publish tarballs/muxen-web-*.tgz
           publish "$(ls tarballs/muxen-node-[0-9]*.tgz)"
           publish tarballs/muxen-react-native-*.tgz
-          publish "$(ls tarballs/muxen-[0-9]*.tgz)"
+          publish "$(ls tarballs/muxen-media-[0-9]*.tgz)"   # @muxen/media
       - name: GitHub release
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |

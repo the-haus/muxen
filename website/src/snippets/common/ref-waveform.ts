@@ -1,4 +1,4 @@
-import { waveform } from "muxen";
+import { waveform } from "@muxen/media";
 // ---cut---
 const { peaks, rms, duration } = await waveform(input, { buckets: 800 });
 // peaks[i] and rms[i] are 0–1 for the i-th slice of `duration / 800` seconds.

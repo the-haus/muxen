@@ -6,7 +6,7 @@ export default function Editor() {
   const [status, setStatus] = useState("Pick a video");
 
   async function onFile(file: File) {
-    const { probe } = await import("muxen"); // client-side, on demand
+    const { probe } = await import("@muxen/media"); // client-side, on demand
     const info = await probe(file);
     setStatus(`${info.video?.codec ?? "no video"}, ${info.duration?.toFixed(1)} s`);
   }

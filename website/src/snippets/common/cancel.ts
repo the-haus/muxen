@@ -1,4 +1,4 @@
-import { transcode } from "muxen";
+import { transcode } from "@muxen/media";
 declare const cancelButton: { onclick: (() => void) | null };
 // ---cut---
 // #region abort

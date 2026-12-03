@@ -1,4 +1,4 @@
-import { probe, thumbnail, waveform } from "muxen";
+import { probe, thumbnail, waveform } from "@muxen/media";
 declare const inputs: string[];
 // ---cut---
 // Jobs are independent: start them together and await them together.

@@ -9,7 +9,7 @@
       "WebWorker.ImportScripts"
     ],
     "paths": {
-      "muxen": [
+      "@muxen/media": [
         "../../../packages/muxen/src/browser.ts"
       ],
       "@muxen/core": [

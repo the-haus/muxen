@@ -29,7 +29,7 @@ Windows isn't built yet. The same conformance suite
 
 ### Which package do I install?
 
-`muxen` plus the engine for your platform; `muxen`
+`@muxen/media` plus the engine for your platform; `@muxen/media`
 picks the engine through export conditions. Or depend on the engine package directly:
 they all export the same API. See [Getting started](/start/).
 
@@ -41,7 +41,7 @@ The WebAssembly modules are ~4.9 MB gzipped each. A page loads only the one it u
 
 ### Does it work in Deno or Bun?
 
-The `muxen` package has a `deno` export condition that resolves to
+The `@muxen/media` package has a `deno` export condition that resolves to
 the browser (WebAssembly) build. Neither runtime is part of the tested platforms above.
 
 ### Is it ESM or CommonJS?

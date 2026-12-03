@@ -6,7 +6,7 @@ All notable changes to Muxen.
 
 First release of Muxen: one FFmpeg API for web, React Native and Node.
 
-- `muxen`: picks the engine for the platform it's bundled for.
+- `@muxen/media`: picks the engine for the platform it's bundled for.
 - `@muxen/node`: Node.js, through a prebuilt Node-API addon
   (`@muxen/node-<os>-<arch>[-musl]`) for macOS arm64 and x64, and Linux x64
   and arm64 on glibc 2.35+ and musl. Windows isn't built yet.

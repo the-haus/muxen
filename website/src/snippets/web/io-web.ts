@@ -1,4 +1,4 @@
-import { probe, transcode } from "muxen";
+import { probe, transcode } from "@muxen/media";
 declare const picker: HTMLInputElement;
 // ---cut---
 // #region inputs

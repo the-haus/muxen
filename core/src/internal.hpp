@@ -277,6 +277,101 @@ bool relocateMoov(std::vector<uint8_t>& mp4);
 /// maxPixels > 0 makes the decoder refuse larger pictures before allocating them.
 CodecPtr openDecoder(Job& job, AVStream* st, bool allowHardware = false, int64_t maxPixels = 0);
 
+/// How a video decoder may use the platform's hardware (VideoToolbox on
+/// Apple, MediaCodec on Android): `decode: { hardware }` in the options.
+enum class HwDecode { Off, Prefer, Require };
+/// Reads `decode.hardware` ("prefer" when absent).
+HwDecode parseHwDecode(const json& options);
+/// Hidden test hooks, to prove the fallback on every engine: after that many
+/// frames the hardware decoder fails (`decode.testFailAfter`), or stalls,
+/// taking packets and giving no frame (`decode.testStallAfter`). 0: never.
+struct HwDecodeTest {
+  int failAfter = 0, stallAfter = 0;
+};
+HwDecodeTest parseHwDecodeTest(const json& options);
+
+/// A decoder that may decode video in hardware, with software as the
+/// fallback. Frames come out in system memory, always in `outputFormat()`, so
+/// a filter graph built for it before the first frame stays valid whatever
+/// happens: a hardware decoder that fails (at the start or mid-stream) is
+/// replaced by the software one, which decodes again from the last keyframe
+/// and drops what was already delivered. Same frames, same timestamps.
+/// send() and receive() behave like avcodec_send_packet / avcodec_receive_frame.
+class Decoder {
+ public:
+  Decoder(Job& job, AVStream* st, HwDecode hw = HwDecode::Off, int64_t maxPixels = 0);
+  ~Decoder();
+  Decoder(const Decoder&) = delete;
+  Decoder& operator=(const Decoder&) = delete;
+
+  AVCodecContext* get() const { return ctx_.get(); }
+  AVCodecContext* operator->() const { return ctx_.get(); }
+  int send(const AVPacket* pkt);
+  int receive(AVFrame* frame);
+  /// avcodec_flush_buffers: decoding starts again (after a seek).
+  void flush();
+  /// The pixel format of every frame receive() gives (video).
+  int outputFormat() const { return outFmt_; }
+
+  /// The decoder doing the work now: its name, and whether it is hardware.
+  std::string name() const;
+  bool hardware() const { return hw_; }
+  /// Hardware was tried and gave way to software (why: the log).
+  bool fellBack() const { return fellBack_; }
+  /// {decoder, hardware, fellBack}
+  json info() const;
+  /// See parseHwDecodeTest.
+  HwDecodeTest test;
+
+ private:
+  void openSoftware();
+  bool openHardware();
+  void fallback(const std::string& why);
+  int deliver(AVFrame* frame);
+  int pull(AVFrame* frame);
+  void remember(const AVPacket* pkt);
+
+  Job& job_;
+  AVStream* st_;
+  HwDecode mode_;
+  int64_t maxPixels_;
+  CodecPtr ctx_;
+  AVBufferRef* device_ = nullptr;
+  int hwFmt_ = -1;        // the hwaccel's pixel format (VideoToolbox), -1 for MediaCodec
+  bool hw_ = false;
+  bool seenFrame_ = false;
+  // A platform decoder that stops giving frames (the Android emulator's
+  // goldfish codecs take a few packets and then nothing) is replaced by
+  // software: after kStallUs without taking a packet or giving a frame, or
+  // kStallPackets packets taken since its last frame.
+  static constexpr int64_t kStallUs = 2'000'000;
+  static constexpr int kStallPackets = 64;
+  int64_t waitSince_ = 0;
+  int sinceFrame_ = 0;
+  bool stalled();
+  void markStuck();
+  bool fellBack_ = false;
+  int outFmt_ = -1;
+  // Packets since the last keyframe, to decode again in software.
+  std::vector<PacketPtr> gop_;
+  size_t gopBytes_ = 0;
+  bool gopOverflow_ = false;
+  bool eofSent_ = false;
+  int64_t lastTs_ = INT64_MIN;  // the last delivered frame's timestamp
+  int64_t dropUntil_ = INT64_MIN;
+  int hwFrames_ = 0;
+  std::vector<FramePtr> pending_;
+  FramePtr tmp_;
+  SwsPtr sws_;
+  // Buffers frames are copied out of the hardware into, reused: a 4K frame
+  // is 25 MB, and fresh pages for each one cost more than the copy.
+  AVBufferPool* pool_ = nullptr;
+  int poolFmt_ = -1, poolW_ = 0, poolH_ = 0;
+  bool poolFrame(AVFrame* f, int fmt, int w, int h);
+  friend int decoderPickFormat(AVCodecContext*, const int*);
+};
+using DecoderPtr = std::unique_ptr<Decoder>;
+
 /// Reports progress at most every job.progressInterval seconds.
 class ProgressMeter {
  public:
@@ -286,6 +381,8 @@ class ProgressMeter {
   /// When the output's length isn't known up front: the share of the work
   /// done, in [0, 1]. The ratio is this, the duration extrapolated from it.
   void setEstimate(double done) { estimate_ = std::clamp(done, 0.0, 1.0); }
+  /// Moves to a later stage ("graph", "encode", "mux") and reports it now.
+  void stage(const char* name);
 
  private:
   Job& job_;
@@ -293,6 +390,12 @@ class ProgressMeter {
   double estimate_ = -1;
   int64_t start_;
   int64_t last_ = 0;
+  const char* stage_ = "decode";
+  int stageIndex_ = 0;
+  double ratio_ = -1;  // the highest reported: ratios never go back
+  double time_ = 0;
+  int64_t frames_ = 0, bytes_ = 0;
+  void report(double time, int64_t frames, int64_t bytes, bool final);
 };
 
 inline double toSeconds(int64_t ts, AVRational tb) {
@@ -333,7 +436,8 @@ Graph newGraph(Job& job);
 /// with that matrix and range: what the encoder's tags say.
 Graph buildGraph(Job& job, const std::string& srcName, const std::string& srcArgs, const std::string& sinkName,
                  const std::string& chain, int colorspace = -1, int range = -1);
-std::string videoSourceArgs(const AVCodecContext* dec, AVRational timeBase);
+/// `pixFmt` ≥ 0 overrides the decoder's (a Decoder's outputFormat()).
+std::string videoSourceArgs(const AVCodecContext* dec, AVRational timeBase, int pixFmt = -1);
 std::string audioSourceArgs(AVCodecContext* dec, AVRational timeBase);
 /// transpose/flip filters that undo a clockwise display rotation.
 std::string rotationFilter(int rotation);

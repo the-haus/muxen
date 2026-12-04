@@ -47,24 +47,24 @@ condition resolves to this engine.
 | `http(s)://` URL | by FFmpeg |
 | `Uint8Array` / `ArrayBuffer` | copied into native memory once |
 | `Blob`, `ReadableStream`, async iterable, `{ source }` | read whole in JavaScript, then copied into native memory |
-| `content://` URI | rejected with an `InvalidArgumentError` |
+| `content://` URI (Android) | through the ContentResolver's file descriptor: not copied, and seekable when the provider's file is |
 
 **Large files: pass a path, not bytes.** A path is read as FFmpeg needs it; bytes and
 streams are copied into native memory whole first.
 
 ### `content://` URIs
 
-Android pickers return `content://` URIs, which can't be opened by path. Copy the file
-into the cache directory first, then pass the copy's `file://` URI:
+Android pickers, MediaStore and the Storage Access Framework return `content://` URIs. Pass
+them as they are: the engine opens them through the ContentResolver and reads the file
+descriptor, so a 1 GB clip is never copied.
 
-<Snippet file="rn/rn-copy-content-uri.ts" />
+<Snippet file="rn/rn-content-uri.ts" />
 
-<Aside type="caution" title="expo-file-system 58">
-  `FileSystem.cacheDirectory` and `FileSystem.copyAsync` are the legacy API: in
-  expo-file-system 58 they live in `expo-file-system/legacy`, and the versions exported
-  from `expo-file-system` throw at runtime. The examples here use the current `File`,
-  `Directory` and `Paths` classes.
-</Aside>
+Seeking (trims, `frames().seek()`, MP4s with their index at the end) works when the provider
+gives a file, which MediaStore and local documents do. A provider that streams (some cloud
+documents) gives a pipe: it is read once, front to back, like any stream. The app needs read
+permission for the URI, as the picker grants. On iOS a `content://` URI is an
+`InvalidArgumentError`.
 
 ## Outputs
 

@@ -38,11 +38,25 @@ const MODULES: Record<string, number> = {
 ${lines.join("\n")}
 };
 
-/** Copies every fixture to a local file; returns name → file:// URI. */
+/** Copies every fixture to a local file; returns name → file:// URI. One that
+ * doesn't arrive in 60 s fails the suite by name instead of hanging it. */
 export async function loadFixtures(): Promise<Record<string, string>> {
   const names = Object.keys(MODULES);
-  const assets = await Asset.loadAsync(names.map((n) => MODULES[n]!));
-  return Object.fromEntries(names.map((n, i) => [n, assets[i]!.localUri!]));
+  const uris = await Promise.all(
+    names.map(async (n) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(\`fixture \${n} did not load in 60 s\`)), 60_000);
+      });
+      try {
+        const [asset] = await Promise.race([Asset.loadAsync(MODULES[n]!), late]);
+        return asset!.localUri!;
+      } finally {
+        clearTimeout(timer);
+      }
+    }),
+  );
+  return Object.fromEntries(names.map((n, i) => [n, uris[i]!]));
 }
 `,
 );

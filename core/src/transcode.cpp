@@ -127,6 +127,8 @@ struct Options {
   json metadata = json::object();
   Limits limits;
   bool faststart = true;
+  HwDecode decodeHw = HwDecode::Prefer;
+  HwDecodeTest decodeTest;
 };
 
 std::string lower(std::string s) {
@@ -203,6 +205,8 @@ void parseGraph(const json& o, Options& opt, size_t total) {
 
 Options parse(const json& o, size_t inputCount) {
   Options opt;
+  opt.decodeHw = parseHwDecode(o);
+  opt.decodeTest = parseHwDecodeTest(o);
   opt.format = opt.format.empty() ? ffb::opt<std::string>(o, "format", "") : opt.format;
 
   auto v = o.find("video");
@@ -638,6 +642,13 @@ class Engine {
   std::unique_ptr<ProgressMeter> meter_;
   double lastTime_ = 0;
   PacketPtr pkt_ = makePacket();
+  json decoders_ = json::array();  // which decoder read what, for the result
+  void noteDecoder(size_t input, const Decoder& d) {
+    json j = d.info();
+    j["input"] = input;
+    j["type"] = d->codec_type == AVMEDIA_TYPE_VIDEO ? "video" : "audio";
+    decoders_.push_back(j);
+  }
 
   void planVideo(InputFile& in, int vIdx, const Segment& seg, bool multi);
   void planAudio(InputFile& in, int aIdx, const Segment& seg, bool multi);
@@ -688,7 +699,7 @@ struct SegmentRun {
   Segment seg;
   double cut = 0;
   std::optional<double> stop;
-  CodecPtr vdec, adec;
+  DecoderPtr vdec, adec;
   Graph vg, ag;
   AVStream* vst = nullptr;
   AVStream* ast = nullptr;
@@ -697,7 +708,7 @@ struct SegmentRun {
   bool videoDone = false, audioDone = false, copyVideoStarted = false;
   std::function<void(bool)> pullVideo;
   std::function<void()> pullAudio;
-  std::function<void(AVCodecContext*, AVPacket*, Graph&, bool)> decodeInto;
+  std::function<void(Decoder&, AVPacket*, Graph&, bool)> decodeInto;
   bool read = false;   // every packet is read: flushing
   int flushStage = 0;
 };
@@ -1576,13 +1587,14 @@ void Engine::beginSegment(size_t segIndex, InputFile& in, int vIdx, int aIdx, co
   vst = vIdx >= 0 ? fmt->streams[vIdx] : nullptr;
   ast = aIdx >= 0 ? fmt->streams[aIdx] : nullptr;
   if (vst && video_.enc) {
-    vdec = openDecoder(job_, vst, false, opt_.limits.maxPixels.value_or(0));
-    std::string args = videoSourceArgs(vdec.get(), vst->time_base);
+    vdec = std::make_unique<Decoder>(job_, vst, opt_.decodeHw, opt_.limits.maxPixels.value_or(0));
+    vdec->test = opt_.decodeTest;
+    std::string args = videoSourceArgs(vdec->get(), vst->time_base, vdec->outputFormat());
     vg = buildGraph(job_, "buffer", args, "buffersink", videoChain(in, vst, base, seg), video_.sinkColorspace, video_.sinkRange);
   }
   if (ast && audio_.enc) {
-    adec = openDecoder(job_, ast);
-    std::string args = audioSourceArgs(adec.get(), ast->time_base);
+    adec = std::make_unique<Decoder>(job_, ast);
+    std::string args = audioSourceArgs(adec->get(), ast->time_base);
     ag = buildGraph(job_, "abuffer", args, "abuffersink", audioChain(ast, base, seg));
   }
   if (seg.start && *seg.start > 0) {
@@ -1634,9 +1646,10 @@ void Engine::beginSegment(size_t segIndex, InputFile& in, int vIdx, int aIdx, co
       av_frame_unref(filtered.get());
     }
   };
-  decodeInto = [&](AVCodecContext* dec, AVPacket* pkt, Graph& g, bool isVideo) {
+  decodeInto = [&](Decoder& d, AVPacket* pkt, Graph& g, bool isVideo) {
     JobScope scope(job_);
-    int ret = avcodec_send_packet(dec, pkt);
+    int ret = d.send(pkt);
+    AVCodecContext* dec = d.get();
     auto overPixels = [&] {
       // The decoder refuses pictures over max_pixels before allocating them;
       // that shows here as a decode error.
@@ -1650,7 +1663,8 @@ void Engine::beginSegment(size_t segIndex, InputFile& in, int vIdx, int aIdx, co
       return;
     }
     while (true) {
-      ret = avcodec_receive_frame(dec, frame.get());
+      ret = d.receive(frame.get());
+      dec = d.get();
       if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) break;
       if (ret < 0) {
         if (overPixels()) throw Error(Code::Limit, "the video has more pixels than limits.maxPixels");
@@ -1699,10 +1713,10 @@ bool Engine::stepSegment() {
     if (st == vst && vdec && !videoDone) {
       // The trim filter drops what is before the cut; the half second before
       // it decodes whole (timestamps may jitter around it).
-      if (seg.start && *seg.start > 0) skipNonRefBefore(vdec.get(), pkt, vst, cut - 0.5);
-      decodeInto(vdec.get(), pkt, vg, true);
+      if (seg.start && *seg.start > 0) skipNonRefBefore(vdec->get(), pkt, vst, cut - 0.5);
+      decodeInto(*vdec, pkt, vg, true);
     } else if (st == ast && adec && !audioDone) {
-      decodeInto(adec.get(), pkt, ag, false);
+      decodeInto(*adec, pkt, ag, false);
     } else if ((st == vst && video_.copy && !videoDone) || (st == ast && audio_.copy && !audioDone)) {
       bool isV = st == vst;
       double t = toSeconds(pkt->pts != AV_NOPTS_VALUE ? pkt->pts : pkt->dts, st->time_base);
@@ -1742,10 +1756,11 @@ bool Engine::stepSegment() {
 bool Engine::flushSegment() {
   SegmentRun& S = *join_->seg;
   FFB_SEGMENT_STATE(S);
+  if (index + 1 == opt_.segments.size()) meter_->stage("graph");
   if (S.flushStage == 0) {
     S.flushStage = 1;
     if (vdec && !vg.eof) {
-      decodeInto(vdec.get(), nullptr, vg, true);
+      decodeInto(*vdec, nullptr, vg, true);
       JobScope scope(job_);
       (void)av_buffersrc_add_frame(vg.src, nullptr);
       pullVideo(true);
@@ -1760,11 +1775,13 @@ bool Engine::flushSegment() {
     S.flushStage = 2;
   }
   if (adec && !ag.eof) {
-    decodeInto(adec.get(), nullptr, ag, false);
+    decodeInto(*adec, nullptr, ag, false);
     JobScope scope(job_);
     (void)av_buffersrc_add_frame(ag.src, nullptr);
     pullAudio();
   }
+  if (vdec) noteDecoder(index, *vdec);
+  if (adec) noteDecoder(index, *adec);
   return false;
 }
 
@@ -2238,6 +2255,7 @@ bool Engine::stepJoin() {
 // Flushes the encoders, closes the output and describes it.
 Result Engine::finish(int64_t t0) {
   const AVOutputFormat* of = out_->fmt->oformat;
+  meter_->stage("encode");
   if (video_.enc) encodeVideo(nullptr);
   if (audio_.enc) {
     sendAudio(true);
@@ -2247,6 +2265,7 @@ Result Engine::finish(int64_t t0) {
     std::lock_guard<std::mutex> lock(writeMutex_);
     startHeldOutput();  // no video packet came: the muxer says what it thinks of that
   }
+  meter_->stage("mux");
   out_->writeTrailer();
   checkOutputLimit();
   meter_->update(lastTime_, video_.frames, out_->bytesWritten(), true);
@@ -2295,6 +2314,7 @@ Result Engine::finish(int64_t t0) {
   } else {
     r["audio"] = nullptr;
   }
+  r["decoders"] = decoders_;
   r["elapsed"] = elapsed;
   r["speed"] = elapsed > 0 ? lastTime_ / elapsed : 0;
   Result res;
@@ -2444,7 +2464,7 @@ class AuxFiles {
 struct GStream {
   int index = -1;
   AVStream* st = nullptr;
-  CodecPtr dec;
+  DecoderPtr dec;
   std::vector<AVFilterContext*> srcs;
   bool closed = false;
   int64_t frames = 0;
@@ -2633,7 +2653,8 @@ void Engine::startGraph() {
     auto s = std::make_unique<GStream>();
     s->index = idx;
     s->st = st;
-    s->dec = openDecoder(job_, st, false, opt_.limits.maxPixels.value_or(0));
+    s->dec = std::make_unique<Decoder>(job_, st, opt_.decodeHw, opt_.limits.maxPixels.value_or(0));
+    s->dec->test = opt_.decodeTest;
     st->discard = AVDISCARD_DEFAULT;
     if (st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
       ins[i].image = isImageInput(*ins[i].file, st);
@@ -2652,7 +2673,7 @@ void Engine::startGraph() {
     AVStream* st = gs.st;
     bool video = type == AVMEDIA_TYPE_VIDEO;
     AVRational tb = in.o.loop ? AVRational{1, 1000000} : st->time_base;
-    std::string args = video ? videoSourceArgs(gs.dec.get(), tb) : audioSourceArgs(gs.dec.get(), tb);
+    std::string args = video ? videoSourceArgs(gs.dec->get(), tb, gs.dec->outputFormat()) : audioSourceArgs(gs.dec->get(), tb);
     if (video) {
       AVRational fr = in.o.loop || in.o.fps ? av_d2q(in.fps, 1001000) : av_guess_frame_rate(in.file->fmt, st, nullptr);
       if (fr.num > 0 && fr.den > 0) args += ":frame_rate=" + std::to_string(fr.num) + "/" + std::to_string(fr.den);
@@ -2986,6 +3007,7 @@ void Engine::startGraph() {
           (void)av_buffersrc_add_frame(s, nullptr);
         }
       gs->closed = true;
+      if (gs->dec) noteDecoder(static_cast<size_t>(&in - ins.data()), *gs->dec);
       gs->dec.reset();
       gs->st = nullptr;
     }
@@ -2999,14 +3021,10 @@ void Engine::startGraph() {
   };
   auto& decode = R.decode;
   decode = [&](GIn& in, GStream& gs, AVPacket* pkt) {
-    AVCodecContext* dec = gs.dec.get();
     AVStream* st = gs.st;
     bool video = st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO;
-    int ret;
-    {
-      JobScope sc(job_);
-      ret = avcodec_send_packet(dec, pkt);
-    }
+    int ret = gs.dec->send(pkt);
+    AVCodecContext* dec = gs.dec->get();
     if (ret < 0 && ret != AVERROR(EAGAIN) && ret != AVERROR_EOF) {
       if (job_.cancelled()) throw Error(Code::Aborted, "aborted");
       if (video && opt_.limits.maxPixels && static_cast<int64_t>(dec->width) * dec->height > *opt_.limits.maxPixels)
@@ -3016,10 +3034,7 @@ void Engine::startGraph() {
     }
     const double cut = in.base + in.o.start.value_or(0);
     while (!gs.closed) {
-      {
-        JobScope sc(job_);
-        ret = avcodec_receive_frame(dec, frame.get());
-      }
+      ret = gs.dec->receive(frame.get());
       if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) break;
       if (ret < 0) {
         job_.log(AV_LOG_WARNING, std::string("[muxen] decode error: ") + averrString(ret));
@@ -3088,7 +3103,7 @@ void Engine::startGraph() {
           closeInput(in);
           return;
         }
-        for (auto& gs : in.streams) avcodec_flush_buffers(gs->dec.get());
+        for (auto& gs : in.streams) gs->dec->flush();
         return;
       }
       closeInput(in);
@@ -3180,6 +3195,7 @@ bool Engine::stepGraph() {
 bool Engine::stepGraphTail() {
   GraphRun& R = *graph_;
   FFB_GRAPH_STATE(R);
+  meter_->stage("graph");
   for (bool video : {true, false}) {
     Graph& t = video ? vt : at;
     if (!t.graph || t.eof) continue;
@@ -3194,6 +3210,9 @@ bool Engine::stepGraphTail() {
   // Audio as long as the video: silence where the graph's audio ended first.
   if (audio_.enc && video_.enc && videoEndUs_ > 0)
     padAudioTo(av_rescale_q(videoEndUs_, AV_TIME_BASE_Q, audio_.enc->time_base));
+  for (size_t i = 0; i < ins.size(); i++)
+    for (auto& gs : ins[i].streams)
+      if (gs->dec) noteDecoder(i, *gs->dec);
   ins.clear();
   return false;
 }

@@ -440,6 +440,8 @@ struct JobContext {
             o.Set("fps", own->fps);
             o.Set("speed", own->speed);
             o.Set("bytes", static_cast<double>(own->bytes));
+            o.Set("stage", own->stage);
+            o.Set("etaMs", own->etaMs);
             fn.Call({o});
           } catch (...) {
             // A throwing callback (or a dying env): progress is best effort.

@@ -3,9 +3,19 @@
 #include <stdexcept>
 #include <utility>
 
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include "json.hpp"
 
 namespace margelo::nitro::muxen {
+
+#ifdef __ANDROID__
+/// android/src/main/cpp/cpp-adapter.cpp: a descriptor from the ContentResolver, or -1.
+int openContentUri(const std::string& uri, std::string& error);
+#endif
 
 using json = nlohmann::json;
 
@@ -74,12 +84,55 @@ std::vector<std::shared_ptr<ArrayBuffer>> own(const std::vector<std::shared_ptr<
   return out;
 }
 
+/// Reads a file descriptor it owns: a content:// document from Android's
+/// ContentResolver. Seekable when the descriptor is (a local file, most
+/// providers); a pipe from a streaming provider reads once, front to back.
+class FdSource final : public ffb::ByteSource {
+ public:
+  explicit FdSource(int fd) : fd_(fd) {
+    struct stat st {};
+    if (::fstat(fd_, &st) == 0 && S_ISREG(st.st_mode)) size_ = st.st_size;
+    seekable_ = ::lseek(fd_, 0, SEEK_CUR) >= 0;
+  }
+  ~FdSource() override { ::close(fd_); }
+  int read(uint8_t* buf, int size) override {
+    while (true) {
+      ssize_t n = ::read(fd_, buf, static_cast<size_t>(size));
+      if (n < 0 && errno == EINTR) continue;
+      return n < 0 ? -1 : static_cast<int>(n);
+    }
+  }
+  int64_t seek(int64_t offset, int whence) override {
+    if (!seekable_) return -1;
+    off_t r = ::lseek(fd_, static_cast<off_t>(offset), whence);
+    return r < 0 ? -1 : static_cast<int64_t>(r);
+  }
+  int64_t size() override { return size_; }
+  bool seekable() const override { return seekable_; }
+
+ private:
+  int fd_;
+  int64_t size_ = -1;
+  bool seekable_ = false;
+};
+
 ffb::Input parseInput(const json& j, const std::vector<std::shared_ptr<ArrayBuffer>>& buffers) {
   ffb::Input in;
   std::string kind = j.at("kind");
   if (j.contains("format") && j["format"].is_string()) in.format = j["format"];
   if (kind == "url") {
     in.url = j.at("url");
+    if (in.url.rfind("content:", 0) == 0) {
+#ifdef __ANDROID__
+      std::string error;
+      int fd = openContentUri(in.url, error);
+      if (fd < 0) throw ffb::Error(ffb::Code::Io, "can't open " + in.url + ": " + error);
+      in.source = std::make_shared<FdSource>(fd);
+      in.url.clear();
+#else
+      throw ffb::Error(ffb::Code::InvalidArgument, "content:// URIs exist only on Android");
+#endif
+    }
   } else if (kind == "bytes") {
     size_t i = j.at("index");
     if (i >= buffers.size()) throw ffb::Error(ffb::Code::InvalidArgument, "input buffer index out of range");
@@ -135,7 +188,7 @@ void configureJob(ffb::Job& job, const json& j) {
 
 std::string progressJson(const ffb::Progress& p) {
   json j = {{"time", p.time}, {"duration", p.duration}, {"ratio", p.ratio}, {"frames", p.frames},
-            {"fps", p.fps}, {"speed", p.speed}, {"bytes", p.bytes}};
+            {"fps", p.fps}, {"speed", p.speed}, {"bytes", p.bytes}, {"stage", p.stage}, {"etaMs", p.etaMs}};
   return j.dump();
 }
 

@@ -132,6 +132,13 @@ struct Progress {
   double fps = 0;         ///< Encoding speed in frames per second
   double speed = 0;       ///< Output seconds per wall second
   int64_t bytes = 0;      ///< Bytes written so far
+  /// What the job is doing: "decode" while the inputs are read (decoding,
+  /// filtering and encoding go together), "graph" once they are read and the
+  /// filters give what they hold, "encode" while the encoders give theirs,
+  /// "mux" while the output is finished (trailer, moov moved to the front).
+  /// Stages only move forward; each change is reported at once.
+  const char* stage = "decode";
+  double etaMs = -1;      ///< Milliseconds still to go, -1 when unknown
 };
 
 /// One unit of work: carries cancellation, progress, logging and limits.

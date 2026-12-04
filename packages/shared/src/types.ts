@@ -117,7 +117,10 @@ export interface Progress {
   time: number;
   /** Seconds of output expected; 0 when unknown (a live stream). */
   duration: number;
-  /** `time / duration` in [0, 1]; -1 when the duration is unknown. */
+  /**
+   * `time / duration` in [0, 1]; -1 when the duration is unknown. It never
+   * goes down, and is 1 only in the last update, when the output is complete.
+   */
   ratio: number;
   /** Video frames encoded so far. */
   frames: number;
@@ -127,7 +130,22 @@ export interface Progress {
   speed: number;
   /** Bytes written so far. */
   bytes: number;
+  /**
+   * What the job is doing. `"decode"` while the inputs are read (decoding,
+   * filtering and encoding go together); `"graph"` once they are read and the
+   * filters give what they still hold; `"encode"` while the encoders give
+   * theirs; `"mux"` while the output is finished (the trailer, the index moved
+   * to the front). Stages only move forward, and each change is reported at
+   * once, between the usual `progressInterval` updates. Tasks other than
+   * `transcode` stay in `"decode"`.
+   */
+  stage: ProgressStage;
+  /** Milliseconds still to go, estimated from the time so far; -1 when unknown, 0 at the end. */
+  etaMs: number;
 }
+
+/** See {@link Progress.stage}. */
+export type ProgressStage = "decode" | "graph" | "encode" | "mux";
 
 export type LogLevel = "quiet" | "error" | "warning" | "info" | "verbose" | "debug";
 
@@ -294,6 +312,34 @@ export type ContainerFormat =
 export type HardwarePreference = "prefer" | "require" | "never";
 
 /**
+ * How video is decoded. `hardware: "prefer"` (the default) uses the
+ * platform's decoder where there is one for the stream (VideoToolbox on iOS
+ * and macOS, MediaCodec on Android; 8- and 10-bit 4:2:0 video: H.264, HEVC,
+ * VP9, AV1…) and software otherwise. If the platform decoder fails, at the
+ * start or in the middle, software takes over from the last keyframe: the
+ * output has the same frames at the same times. `"require"` fails with
+ * `UnsupportedError` instead; `"off"` decodes in software. Frames are copied
+ * to memory for the filters. WebAssembly and Linux always decode in software.
+ * `result.decoders` says what was used.
+ */
+export interface DecodeOptions {
+  hardware?: "prefer" | "require" | "off";
+}
+
+/** Which decoder read a stream. */
+export interface DecoderUse {
+  /** The input's index (with several inputs), else 0. */
+  input: number;
+  type: "video" | "audio";
+  /** `"hevc_videotoolbox"`, `"hevc_mediacodec"`, `"hevc"`… */
+  decoder: string;
+  /** The platform's decoder did the work. */
+  hardware: boolean;
+  /** The platform's decoder was tried and software took over (the log says why). */
+  fellBack: boolean;
+}
+
+/**
  * Speed against compression. `"balanced"` is the default; the faster ones are
  * meant for previews and on-device work, the slower for archiving.
  */
@@ -436,6 +482,8 @@ export interface TranscodeOptions extends JobOptions {
   video?: false | VideoCodec | "copy" | VideoOptions;
   /** `false` drops audio; a codec name is shorthand for `{ codec }`. */
   audio?: false | AudioCodec | "copy" | AudioOptions;
+  /** Hardware decoding of the inputs' video; see {@link DecodeOptions}. Default `{ hardware: "prefer" }`. */
+  decode?: DecodeOptions;
   /**
    * Subtitles. `true` keeps the text subtitles, converted to what the
    * container takes (mov_text in MP4/MOV, WebVTT in WebM, SubRip in MKV);
@@ -566,6 +614,8 @@ export interface TranscodeResult {
     channels: number;
     bitRate: number | null;
   } | null;
+  /** The decoders that read the inputs: one per input and stream decoded (none when copying). */
+  decoders: DecoderUse[];
   /** Seconds the job took. */
   elapsed: number;
   /** `duration / elapsed`. */
@@ -669,8 +719,10 @@ export interface FramesOptions extends JobOptions {
   start?: Time;
   end?: Time;
   duration?: Time;
-  /** Only keyframes: very fast scrubbing previews. */
+  /** Only keyframes: very fast scrubbing previews. Always decoded in software. */
   keyframesOnly?: boolean;
+  /** Hardware decoding; see {@link DecodeOptions}. */
+  decode?: DecodeOptions;
   autoRotate?: boolean;
   stream?: number;
 }
@@ -702,6 +754,8 @@ export interface FramesInfo {
   rotation: number;
   duration: number | null;
   stream: number;
+  /** The decoder chosen when the reader opened. */
+  decoder?: Omit<DecoderUse, "input" | "type">;
 }
 
 export interface SamplesOptions extends JobOptions {
@@ -790,6 +844,8 @@ export interface Capabilities {
   filters: string[];
   protocols: string[];
   hardwareDevices: string[];
+  /** Codecs the platform's decoder can take here (`decode: { hardware }`): `["h264", "hevc"…]`; empty on the web and Linux. */
+  hardwareDecoders: string[];
   /** Web: whether this page can use threads (cross-origin isolated). */
   threads?: boolean;
   /** Web: codecs WebCodecs can encode in hardware here. */

@@ -47,6 +47,7 @@ pkg_check_modules(FFMPEG REQUIRED libavfilter libavformat libavcodec libswscale 
 
 add_library(ffb_core STATIC
   src/common.cpp
+  src/decoder.cpp
   src/probe.cpp
   src/transcode.cpp
   src/image.cpp

@@ -72,6 +72,23 @@ std::string capabilities() {
     AVHWDeviceType t = AV_HWDEVICE_TYPE_NONE;
     while ((t = av_hwdevice_iterate_types(t)) != AV_HWDEVICE_TYPE_NONE) hw.push_back(av_hwdevice_get_type_name(t));
     j["hardwareDevices"] = hw;
+
+    // Codecs a platform decoder can take (decode: { hardware }):
+    // VideoToolbox hwaccels on Apple, MediaCodec decoders on Android.
+    json hwDec = json::array();
+    it = nullptr;
+    while (const AVCodec* c = av_codec_iterate(&it)) {
+      if (!av_codec_is_decoder(c) || c->type != AVMEDIA_TYPE_VIDEO) continue;
+      std::string name = c->name, codec = avcodec_get_name(c->id);
+      bool platform = name == codec + "_mediacodec";
+      for (int i = 0; !platform; i++) {
+        const AVCodecHWConfig* cfg = avcodec_get_hw_config(c, i);
+        if (!cfg) break;
+        platform = cfg->device_type == AV_HWDEVICE_TYPE_VIDEOTOOLBOX && (cfg->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX);
+      }
+      if (platform && std::find(hwDec.begin(), hwDec.end(), codec) == hwDec.end()) hwDec.push_back(codec);
+    }
+    j["hardwareDecoders"] = hwDec;
     cached = j.dump();
   });
   return cached;

@@ -821,13 +821,15 @@ export function conformance(api: Api, h: Harness) {
       await rejectsWith(expect, api.transcode({ inputs: [src], files: { "../x.cube": new Uint8Array(1) }, graph: "[0:v]null[v]" }), InvalidArgumentError);
       await rejectsWith(expect, api.transcode({ inputs: [src], graph: "[0:v]null[v]", video: "copy" }), InvalidArgumentError);
     });
-    run("renders an editor's real plan (xfade, overlays, lut3d, zoompan, rotate, grading)", async () => {
+    /** Renders the editor's plan with `clip` as its clips; checks the output. */
+    const renderPlan = async (clip: string, decode?: { hardware: "prefer" | "off" }, loopClips = false) => {
       const files: Record<string, Uint8Array> = {};
       for (const id of editPlan.luts) files[`looks/${id}.cube`] = cube("0.9 0.5 0.2");
       const pictures = ["still.jpg", "still.png"];
       const r = await api.transcode({
         inputs: editPlan.inputs.map((i) =>
-          i.kind === "clip" ? { input: fixture("h264-aac.mp4"), start: i.startMs / 1000, end: i.endMs / 1000 }
+          i.kind === "clip"
+            ? loopClips ? { input: fixture(clip), loop: true, duration: (i.endMs - i.startMs) / 1000 } : { input: fixture(clip), start: i.startMs / 1000, end: i.endMs / 1000 }
           : i.kind === "photo" ? { input: fixture("still.jpg"), loop: true, fps: 30, duration: (i.endMs - i.startMs) / 1000 }
           : { input: fixture(pictures[1]!) }),
         files,
@@ -836,6 +838,7 @@ export function conformance(api: Api, h: Harness) {
         duration: editPlan.durationMs / 1000,
         video: { codec: "h264", fps: 30, preset: "fastest" },
         audio: { codec: "aac", sampleRate: 48000, channels: 2 },
+        ...(decode ? { decode } : {}),
       });
       expect([r.video?.width, r.video?.height]).toEqual([1080, 1920]);
       expect(r.duration).toBeGreaterThan(8.75);
@@ -844,7 +847,35 @@ export function conformance(api: Api, h: Harness) {
       expect(r.audio?.channels).toBe(2);
       const back = await api.probe(r.data!);
       expect(back.duration!).toBeCloseTo(8.8, 1);
+      return r;
+    };
+    run("renders an editor's real plan (xfade, overlays, lut3d, zoompan, rotate, grading)", async () => {
+      await renderPlan("h264-aac.mp4");
     }, 300_000);
+    // The same plan decoded in software and (where the platform has one) by
+    // the platform's decoder: the suite's timings compare them.
+    run("renders the editor's plan, decode: off", async () => {
+      const r = await renderPlan("h264-aac.mp4", { hardware: "off" });
+      expect(r.decoders.every((d) => !d.hardware)).toBe(true);
+    }, 300_000);
+    run("renders the editor's plan, decode: prefer", async () => {
+      const r = await renderPlan("h264-aac.mp4", { hardware: "prefer" });
+      const caps = await api.capabilities();
+      const clips = r.decoders.filter((d) => d.type === "video" && d.decoder.startsWith("h264"));
+      expect(clips.length).toBe(2);
+      // Hardware where the platform has it; software if it gave way.
+      if (caps.hardwareDecoders.includes("h264")) expect(clips.every((d) => d.hardware || d.fellBack), JSON.stringify(clips)).toBe(true);
+    }, 300_000);
+    // From the 4K HDR clip phones record (looped to the plan's lengths: 480
+    // frames of 4K decoded and tone mapped). Minutes in software: on devices only.
+    if (api.engine === "react-native") {
+      run("renders the editor's plan from iPhone 4K HEVC HLG clips, decode: off", async () => {
+        await renderPlan("iphone-4k-hevc-hlg.mov", { hardware: "off" }, true);
+      }, 900_000);
+      run("renders the editor's plan from iPhone 4K HEVC HLG clips, decode: prefer", async () => {
+        await renderPlan("iphone-4k-hevc-hlg.mov", { hardware: "prefer" }, true);
+      }, 900_000);
+    }
     run("several thumbnails from one opening are the ones taken one by one", async () => {
       const times = [3.2, 0.4, 0.5, 0.5, 4.9, 2.0, 2.1];
       const many = await api.thumbnails(fixture("h264-aac.mp4"), { times, width: 96 });
@@ -854,6 +885,176 @@ export function conformance(api: Api, h: Harness) {
         expect(many[i]!.time).toBeCloseTo(one.time!, 3);
         expect(many[i]!.data).toEqual(one.data);
       }
+    });
+  });
+
+  describe("hardware decoding", () => {
+    // An iPhone-like clip: 4K HEVC Main 10, HLG, BT.2020, 60 fps.
+    const HDR = "iphone-4k-hevc-hlg.mov";
+    /**
+     * Whether this device decodes the clip in hardware: an HEVC platform
+     * decoder being built in isn't enough (the Android emulator's can't do 4K
+     * Main 10), so ask it, once.
+     */
+    let platformAnswer: Promise<boolean> | undefined;
+    const platformDecodes = () =>
+      (platformAnswer ??= (async () => {
+        if (!(await api.capabilities()).hardwareDecoders.includes("hevc")) return false;
+        const r = api.frames(fixture(HDR), { width: 64, decode: { hardware: "require" } });
+        try {
+          await r.next();
+          const d = (await r.info()).decoder;
+          return d?.hardware === true && !d.fellBack;
+        } catch {
+          return false;
+        } finally {
+          await r.return?.();
+        }
+      })());
+    /** PSNR of two 10-bit little-endian frames, over every 5th sample (dB; Infinity when equal). */
+    const psnr10 = (a: Uint8Array, b: Uint8Array) => {
+      let se = 0, n = 0;
+      for (let i = 0; i + 1 < a.length; i += 10) {
+        const d = (a[i]! | (a[i + 1]! << 8)) - (b[i]! | (b[i + 1]! << 8));
+        se += d * d;
+        n++;
+      }
+      return se === 0 ? Infinity : 10 * Math.log10((1023 * 1023) / (se / n));
+    };
+    /** Reads both, frame by frame, and compares: same count, same times, PSNR ≥ 40 dB. */
+    const compare = async (a: AsyncIterableIterator<any>, b: AsyncIterableIterator<any>) => {
+      let frames = 0, worst = Infinity;
+      while (true) {
+        const [x, y] = await Promise.all([a.next(), b.next()]);
+        expect(!!x.done, `frame ${frames}: one reader ended first`).toBe(!!y.done);
+        if (x.done) break;
+        expect(Math.abs(x.value.time - y.value.time), `frame ${frames}: times`).toBeLessThan(1e-6);
+        worst = Math.min(worst, psnr10(x.value.data, y.value.data));
+        frames++;
+      }
+      return { frames, worst };
+    };
+
+    run("the platform decoder gives software's frames: same count, same times, PSNR ≥ 40 dB", async () => {
+      const platform = await platformDecodes();
+      // Without a platform decoder both read in software: a quarter second shows it.
+      const n = platform ? 60 : 15;
+      const opts = { pixelFormat: "yuv420p10le", ...(platform ? {} : { duration: 0.25 }) };
+      const hw = api.frames(fixture(HDR), { ...opts, decode: { hardware: "prefer" } });
+      const sw = api.frames(fixture(HDR), { ...opts, decode: { hardware: "off" } });
+      const info = await hw.info();
+      expect([info.width, info.height]).toEqual([3840, 2160]);
+      expect((await sw.info()).decoder?.hardware).toBe(false);
+      if (platform) expect(info.decoder?.decoder).toMatch(/_(videotoolbox|mediacodec)$/);
+      else expect(info.decoder?.hardware).toBe(false);
+      const { frames, worst } = await compare(hw, sw);
+      expect(frames).toBe(n);
+      expect(worst).toBeGreaterThanOrEqual(40);
+    }, 300_000);
+
+    run("transcode reports its decoders; require fails where there is no platform decoder", async () => {
+      const platform = await platformDecodes();
+      const n = platform ? 60 : 15;
+      const o = { video: { codec: "h264" as const, width: 640, preset: "fastest" as const }, audio: false as const, ...(platform ? {} : { duration: 0.25 }) };
+      const hw = await api.transcode(fixture(HDR), { ...o, decode: { hardware: "prefer" } });
+      const sw = await api.transcode(fixture(HDR), { ...o, decode: { hardware: "off" } });
+      expect(hw.video?.frames).toBe(n);
+      expect(sw.video?.frames).toBe(n);
+      expect(hw.duration).toBeCloseTo(sw.duration, 3);
+      expect(sw.decoders).toEqual([{ decoder: "hevc", hardware: false, fellBack: false, input: 0, type: "video" }]);
+      expect(hw.decoders[0]!.hardware).toBe(platform);
+      if (platform) {
+        const r = await api.transcode(fixture(HDR), { ...o, decode: { hardware: "require" } });
+        expect(r.decoders[0]!.hardware).toBe(true);
+        expect(r.video?.frames).toBe(60);
+      } else {
+        await rejectsWith(expect, api.transcode(fixture(HDR), { ...o, decode: { hardware: "require" } }), UnsupportedError);
+      }
+      await rejectsWith(expect, api.transcode(fixture(HDR), { ...o, decode: { hardware: "maybe" as any } }), InvalidArgumentError);
+    }, 300_000);
+
+    run("a platform decoder that fails mid-stream gives way to software: same frames, same times", async () => {
+      if (!(await platformDecodes())) return;  // nothing to fail
+      for (const failAfter of [1, 25]) {
+        const decode = { hardware: "prefer", testFailAfter: failAfter } as any;
+        const opts = { pixelFormat: "yuv420p10le", width: 960 };
+        const { frames, worst } = await compare(
+          api.frames(fixture(HDR), { ...opts, decode }),
+          api.frames(fixture(HDR), { ...opts, decode: { hardware: "off" } }));
+        expect(frames).toBe(60);
+        expect(worst).toBeGreaterThanOrEqual(40);
+        const r = await api.transcode(fixture(HDR), { video: { codec: "h264", width: 640, preset: "fastest" }, audio: false, decode });
+        expect(r.video?.frames).toBe(60);
+        expect([r.decoders[0]!.hardware, r.decoders[0]!.fellBack]).toEqual([false, true]);
+      }
+      // "require" fails instead.
+      await rejectsWith(expect, api.transcode(fixture(HDR), { video: { codec: "h264", width: 640 }, audio: false, decode: { hardware: "require", testFailAfter: 3 } as any }), UnsupportedError);
+    }, 300_000);
+
+    // The Android emulator's goldfish decoders take a few packets and then give
+    // nothing: a decoder that stops is replaced the same way as one that fails.
+    run("a platform decoder that stops giving frames gives way to software, mid-stream and at the end", async () => {
+      if (!(await platformDecodes())) return;  // nothing to stall
+      for (const stallAfter of [1, 30, 59]) {
+        const decode = { hardware: "prefer", testStallAfter: stallAfter } as any;
+        const opts = { pixelFormat: "yuv420p10le", width: 960 };
+        const { frames, worst } = await compare(
+          api.frames(fixture(HDR), { ...opts, decode }),
+          api.frames(fixture(HDR), { ...opts, decode: { hardware: "off" } }));
+        expect(frames).toBe(60);
+        expect(worst).toBeGreaterThanOrEqual(40);
+        const r = await api.transcode(fixture(HDR), { video: { codec: "h264", width: 640, preset: "fastest" }, audio: false, decode });
+        expect(r.video?.frames).toBe(60);
+        expect([r.decoders[0]!.hardware, r.decoders[0]!.fellBack]).toEqual([false, true]);
+      }
+      await rejectsWith(expect, api.transcode(fixture(HDR), { video: { codec: "h264", width: 640 }, audio: false, decode: { hardware: "require", testStallAfter: 3 } as any }), UnsupportedError);
+    }, 300_000);
+
+    run("a graph's inputs decode in hardware too, and the editor plan renders the same", async () => {
+      const r = await api.transcode({
+        inputs: [{ input: fixture(HDR), start: 0.2, end: 0.8 }, fixture("h264-aac.mp4")],
+        graph: "[0:v]scale=640:360,setsar=1,format=yuv420p[a];[1:v]trim=duration=0.5,setpts=PTS-STARTPTS,scale=640:360,setsar=1,format=yuv420p[b];[a][b]concat=n=2:v=1:a=0[v]",
+        map: { video: "[v]" },
+        video: { codec: "h264", preset: "fastest" },
+      });
+      expect(r.video?.frames).toBe(36 + 15);
+      expect(r.decoders.map((d) => d.input).sort()).toEqual([0, 1]);
+      if (await platformDecodes()) expect(r.decoders.find((d) => d.input === 0)!.hardware).toBe(true);
+    }, 120_000);
+  });
+
+  describe("progress", () => {
+    run("stages move forward, the ratio never goes back, the ETA counts down to 0", async () => {
+      const seen: { stage: string; ratio: number; etaMs: number }[] = [];
+      await api.transcode(fixture("h264-aac.mp4"), {
+        video: { codec: "h264", width: 320, preset: "fastest" },
+        progressInterval: 1,
+        onProgress: (p) => seen.push({ stage: p.stage, ratio: p.ratio, etaMs: p.etaMs }),
+      });
+      const order = ["decode", "graph", "encode", "mux"];
+      const stages = seen.map((p) => p.stage).filter((s, i, a) => i === 0 || a[i - 1] !== s);
+      expect(stages).toEqual(order);
+      for (let i = 1; i < seen.length; i++) {
+        expect(order.indexOf(seen[i]!.stage)).toBeGreaterThanOrEqual(order.indexOf(seen[i - 1]!.stage));
+        expect(seen[i]!.ratio).toBeGreaterThanOrEqual(seen[i - 1]!.ratio);
+      }
+      expect(seen.at(-1)).toEqual({ stage: "mux", ratio: 1, etaMs: 0 });
+      expect(seen.slice(0, -1).every((p) => p.ratio < 1)).toBe(true);
+      expect(seen.some((p) => p.etaMs > 0)).toBe(true);
+    });
+    run("a graph's progress, measured from how far its inputs are read, still only goes forward", async () => {
+      const seen: { stage: string; ratio: number }[] = [];
+      await api.transcode({
+        inputs: [fixture("h264-aac.mp4"), fixture("stereo.wav")],
+        graph: "[0:v]scale=320:180,reverse[v];[1:a]anull[a]",
+        map: { video: "[v]", audio: "[a]" },
+        video: { codec: "h264", preset: "fastest" },
+        progressInterval: 1,
+        onProgress: (p) => seen.push({ stage: p.stage, ratio: p.ratio }),
+      });
+      for (let i = 1; i < seen.length; i++) expect(seen[i]!.ratio).toBeGreaterThanOrEqual(seen[i - 1]!.ratio);
+      expect(seen.map((p) => p.stage)).toContain("graph");
+      expect(seen.at(-1)).toEqual({ stage: "mux", ratio: 1 });
     });
   });
 

@@ -261,7 +261,7 @@ void configure(int id, ffb::Job& job, const json& jobJson) {
   if (jobJson.value("progress", false)) {
     job.onProgress = [id](const ffb::Progress& p) {
       json j = {{"time", p.time}, {"duration", p.duration}, {"ratio", p.ratio}, {"frames", p.frames},
-                {"fps", p.fps}, {"speed", p.speed}, {"bytes", p.bytes}};
+                {"fps", p.fps}, {"speed", p.speed}, {"bytes", p.bytes}, {"stage", p.stage}, {"etaMs", p.etaMs}};
       event(id, 0, j.dump());
     };
   }

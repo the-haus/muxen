@@ -16,6 +16,8 @@ $F -display_rotation 90 -i iphone-hevc-rotated.mov -c copy -f mov rot.tmp.mov &&
 $F -f lavfi -i "testsrc2=size=640x360:rate=25:duration=3" -f lavfi -i "$A:duration=3" -c:v libvpx-vp9 -b:v 300k -deadline realtime -cpu-used 8 -c:a libopus -b:a 64k vp9-opus.webm
 $F -f lavfi -i "testsrc2=size=640x360:rate=24:duration=2" -c:v libsvtav1 -preset 12 -crf 45 av1.mp4
 $F -f lavfi -i "testsrc2=size=1280x720:rate=30:duration=2" -c:v libx265 -crf 34 -pix_fmt yuv420p10le -x265-params "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:log-level=error" -tag:v hvc1 hdr10-hevc.mp4
+# An iPhone-like 4K clip: HEVC Main 10, HLG, BT.2020, 60 fps, AAC (hardware decoding).
+$F -f lavfi -i "testsrc2=size=3840x2160:rate=60:duration=1,setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc:range=tv" -f lavfi -i "$A:duration=1" -c:v libx265 -preset fast -crf 36 -pix_fmt yuv420p10le -profile:v main10 -x265-params "keyint=60:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc:log-level=error" -tag:v hvc1 -c:a aac -b:a 64k -movflags +faststart iphone-4k-hevc-hlg.mov
 $F -f lavfi -i "testsrc2=size=853x481:rate=30:duration=2" -c:v libx264 -preset veryfast -crf 32 -pix_fmt yuv444p odd-size-444.mkv
 $F -f lavfi -i "testsrc2=size=640x360:rate=30:duration=4,setpts='if(lt(N,30),PTS,PTS*2.5)'" -c:v libx264 -preset veryfast -crf 32 -fps_mode vfr vfr.mkv
 $F -f lavfi -i "$V:duration=4" -f lavfi -i "sine=f=220:sample_rate=44100:duration=4" -f lavfi -i "sine=f=880:sample_rate=44100:duration=4" -map 0 -map 1 -map 2 -c:v libx264 -preset veryfast -crf 34 -c:a aac -b:a 64k -metadata:s:a:0 language=eng -metadata:s:a:1 language=nld -metadata title="Two audio tracks" two-audio.mkv

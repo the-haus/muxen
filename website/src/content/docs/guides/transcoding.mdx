@@ -100,6 +100,27 @@ FFmpeg's own software encoders run in WebAssembly (OpenH264 for H.264, libvpx fo
 `capabilities().webCodecs` lists what the browser's WebCodecs could encode in hardware, and using it for
 H.264 is planned.
 
+## Hardware decoding
+
+<Snippet file="common/transcoding.ts" region="decode" />
+
+Video is decoded by the platform's decoder where there is one for it: VideoToolbox on macOS and iOS,
+MediaCodec on Android, for 8- and 10-bit 4:2:0 video (H.264, HEVC, VP9, AV1… as the device has them).
+Phones record 4K HEVC at 60 fps, and decoding it is the slowest part of a render in software. Frames are
+copied to memory for the filter graph, so every filter works as before.
+
+| `decode.hardware` | Behaviour |
+| --- | --- |
+| `"prefer"` (default) | The platform's decoder where it has one for the stream; software otherwise. |
+| `"require"` | Fail with an `UnsupportedError` where there is none, or if it fails. |
+| `"off"` | Software only. |
+
+A platform decoder that fails, at the start or in the middle of a stream, gives way to the software
+decoder, which decodes again from the last keyframe and drops what was already delivered: the output has
+the same frames at the same times. `result.decoders` says, per input and stream, which decoder read it,
+whether it was the platform's, and whether it fell back. `capabilities().hardwareDecoders` lists the codecs
+it covers here. `frames()` takes the same option. The browser and Linux decode in software.
+
 ## Presets
 
 [`presets`](/reference/presets/#presets) are option sets for common jobs: `web`, `upload`, `preview`,

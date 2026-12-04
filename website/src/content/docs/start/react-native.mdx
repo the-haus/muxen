@@ -39,10 +39,9 @@ It needs a development build. No config plugin is needed; it doesn't run in Expo
 3. `result.video.hardware` says whether VideoToolbox or MediaCodec did the work.
 </Steps>
 
-<Aside type="caution" title="content:// URIs">
-Android picker results are often `content://` URIs, which FFmpeg can't open by path: the engine rejects them with an
-`InvalidArgumentError`. Copy the file to the cache directory first, or pass its bytes. See
-[React Native specifics](/guides/react-native/).
+<Aside type="tip" title="content:// URIs">
+Android picker results are often `content://` URIs: pass them as they are. The engine reads them through the
+ContentResolver, without a copy. See [React Native specifics](/guides/react-native/#content-uris).
 </Aside>
 
 ## Requirements

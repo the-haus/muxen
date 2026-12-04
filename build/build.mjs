@@ -294,7 +294,7 @@ const DEPS = {
 // ---------------------------------------------------------------------------
 // Profiles: which FFmpeg components to compile.
 
-const KINDS = { demuxers: "demuxer", muxers: "muxer", decoders: "decoder", encoders: "encoder", filters: "filter", parsers: "parser", bsfs: "bsf", protocols: "protocol" };
+const KINDS = { demuxers: "demuxer", muxers: "muxer", decoders: "decoder", encoders: "encoder", filters: "filter", parsers: "parser", bsfs: "bsf", protocols: "protocol", hwaccels: "hwaccel" };
 
 function available(kind) {
   const cacheFile = join(ROOT, ".build", `components-${kind}.txt`);

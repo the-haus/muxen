@@ -204,9 +204,42 @@ untrusted uploads, set `limits` to fail fast (see
 
 ## WebCodecs
 
+Ask for hardware, and H.264 is encoded by the browser's WebCodecs `VideoEncoder`
+(the GPU's encoder where there is one, else the browser's own software one) instead of
+the WebAssembly encoder:
+
+<Snippet file="web/webcodecs-encode.ts" />
+
+Decoding, filter graphs, audio and muxing stay in WebAssembly: frames come out of the
+graph, the browser encodes them, the packets go back into the same MP4 (or MOV,
+Matroska), faststart included. Timestamps, the keyframe interval and the frame count are
+the same as with the WebAssembly encoder; the bitrate comes from `bitrate` or `quality`
+(`crf` doesn't apply); an encoder that uses B-frames (Firefox's can) is muxed with
+proper decode times; the stream is tagged with its colour
+(untagged sources are taken as BT.709 in HD, as players take them).
+
+- `hardware: "prefer"` falls back to the WebAssembly encoder where WebCodecs is missing
+  or can't encode that size, profile or rate. `"require"` fails with an
+  [`UnsupportedError`](/reference/errors/#unsupportederror) instead, and also when the
+  browser only has a software encoder.
+- Left out, the WebAssembly encoder runs: the same output in every browser.
+- Only H.264 into MP4, MOV or Matroska goes through WebCodecs; other codecs and
+  containers use the WebAssembly encoders.
+- It works with both builds and from a page's own Worker. Frames wait for the encoder
+  (`encodeQueueSize`), so memory stays flat; an `AbortSignal` stops the encoder too.
+- `configure({ webCodecs: false })` turns it off.
+
+Don't expect a big win on a filter-heavy edit. In headless Chromium on an M-series
+Mac (software VideoEncoder, no GPU), the
+[reference edit plan](https://github.com/the-haus/muxen/blob/main/conformance/edit-plan.ts)
+(1080×1920, three clips, LUTs, transitions, overlays, 8.8 s) takes 19.3 s through
+WebCodecs and 17.5 s through the WebAssembly encoder with threads, and 54.1 s against
+51.0 s single-threaded. Decoding and the filter graph take most of that time: the same
+plan with no encoder at all takes about 16 s. A hardware encoder saves the encode share
+and power, not the graph.
+
 [`capabilities()`](/reference/capabilities/#capabilities)`.webCodecs` lists the codecs
-this browser's WebCodecs can encode in hardware. The FFmpeg encoders are always
-available; WebCodecs acceleration for H.264 is planned.
+this browser's WebCodecs can encode.
 
 <Aside type="note">
   `isolated` and `threads` can differ: an isolated page with `configure({ threads: false })`

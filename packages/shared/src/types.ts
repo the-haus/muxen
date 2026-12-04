@@ -283,7 +283,13 @@ export type ContainerFormat =
  * Use the device's hardware encoder: `"prefer"` (default) tries VideoToolbox
  * (Apple) or MediaCodec (Android) and falls back to software if it's missing
  * or fails to start; `"require"` fails instead; `"never"` uses software only.
- * In the browser every encoder is software (WebAssembly) for now.
+ *
+ * In the browser, H.264 into MP4/MOV/Matroska is encoded by WebCodecs
+ * (`VideoEncoder`, hardware where the device has it) when you ask for it:
+ * `"prefer"` falls back to the WebAssembly encoder where WebCodecs can't
+ * encode it, `"require"` fails instead. Left out, the WebAssembly encoder runs,
+ * the same in every browser. `result.video.encoder` is `"webcodecs"` when
+ * WebCodecs did the work.
  */
 export type HardwarePreference = "prefer" | "require" | "never";
 

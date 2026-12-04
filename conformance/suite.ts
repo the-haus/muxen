@@ -156,6 +156,17 @@ export function conformance(api: Api, h: Harness) {
   });
 
   describe("transcode", () => {
+    run("hardware: \"require\" encodes in hardware or fails, never in software", async () => {
+      let r: Awaited<ReturnType<Api["transcode"]>> | undefined;
+      let err: any;
+      try {
+        r = await api.transcode(fixture("h264-aac.mp4"), { duration: 0.5, video: { codec: "h264", hardware: "require", maxSize: 320 }, audio: false });
+      } catch (e) {
+        err = e;
+      }
+      if (r) expect(r.video?.hardware).toBe(true);
+      else expect(err?.code).toBe(UnsupportedError);
+    });
     run("copies streams into another container without re-encoding", async () => {
       const r = await api.remux(fixture("moov-at-end.mp4"), { format: "mp4" });
       expect(r.video?.copied).toBe(true);

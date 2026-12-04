@@ -51,6 +51,8 @@ Encoding is the expensive part. When a stream doesn't need to change, copy it:
   on-device work, the slower for archiving.
 - **Use the hardware.** `hardware: "prefer"` is the default: VideoToolbox on Apple
   platforms, MediaCodec on Android, software when they're missing or fail to start.
+  In the browser, ask for it explicitly to encode H.264 with WebCodecs
+  ([Browser threads](/guides/browser-threads/#webcodecs)).
   See [`HardwarePreference`](/reference/transcode/#hardwarepreference).
 - **Cap the frame rate.** `maxFps` keeps the source rate unless it's above the cap: a
   60 fps phone clip capped at 30 fps is half the frames to encode.

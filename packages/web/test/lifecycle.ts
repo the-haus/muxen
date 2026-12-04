@@ -103,7 +103,7 @@ export function lifecycle(threads: boolean) {
       });
       const results = await within(Promise.all(jobs), 120_000, "the 120 jobs");
       clearInterval(watch);
-      for (const r of results) if (!r.ok) expect(r.error.code).toBe("ABORTED");
+      for (const r of results) if (!r.ok) expect(`${r.error.code} ${r.error.message}`).toMatch(/^ABORTED/);
       expect(results.filter((r) => r.ok).length).toBeGreaterThan(60);
       if (st) expect(most).toBeLessThanOrEqual(3);
       expect((await ff.probe(mp4)).duration).toBeCloseTo(5, 0);

@@ -46,7 +46,7 @@ set(FFB_LINK
   -sEXIT_RUNTIME=0
   -sTEXTDECODER=2
   -sINCOMING_MODULE_JS_API=[locateFile,wasmBinary,instantiateWasm,mainScriptUrlOrBlob,print,printErr,noExitRuntime]
-  "-sEXPORTED_FUNCTIONS=[_ffb_start,_ffb_cancel,_ffb_reader_open,_ffb_reader_next,_ffb_reader_close,_ffb_capabilities,_ffb_version,_ffb_warm,_ffb_free,_ffb_malloc]"
+  "-sEXPORTED_FUNCTIONS=[_ffb_start,_ffb_cancel,_ffb_reader_open,_ffb_reader_next,_ffb_reader_close,_ffb_session_open,_ffb_session_next,_ffb_session_packet,_ffb_session_finish,_ffb_session_close,_ffb_capabilities,_ffb_version,_ffb_warm,_ffb_free,_ffb_malloc]"
   "-sEXPORTED_RUNTIME_METHODS=[UTF8ToString,stringToNewUTF8,HEAPU8,wasmMemory]"
 )
 if(FFB_VARIANT STREQUAL "mt")

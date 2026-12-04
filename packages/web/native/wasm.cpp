@@ -254,20 +254,19 @@ ffb::Output parseOutput(const json& j) {
   return out;
 }
 
-void configure(std::shared_ptr<Task> t, const json& jobJson) {
-  int id = t->id;
-  t->job.threads = jobJson.value("threads", 0);
-  t->job.progressInterval = jobJson.value("progressInterval", 100) / 1000.0;
-  t->job.logLevel = jobJson.value("logLevel", 24);
+void configure(int id, ffb::Job& job, const json& jobJson) {
+  job.threads = jobJson.value("threads", 0);
+  job.progressInterval = jobJson.value("progressInterval", 100) / 1000.0;
+  job.logLevel = jobJson.value("logLevel", 24);
   if (jobJson.value("progress", false)) {
-    t->job.onProgress = [id](const ffb::Progress& p) {
+    job.onProgress = [id](const ffb::Progress& p) {
       json j = {{"time", p.time}, {"duration", p.duration}, {"ratio", p.ratio}, {"frames", p.frames},
                 {"fps", p.fps}, {"speed", p.speed}, {"bytes", p.bytes}};
       event(id, 0, j.dump());
     };
   }
   if (jobJson.value("log", false)) {
-    t->job.onLog = [id](int level, const std::string& line) { event(id, 1, std::to_string(level) + "\t" + line); };
+    job.onLog = [id](int level, const std::string& line) { event(id, 1, std::to_string(level) + "\t" + line); };
   }
 }
 
@@ -373,9 +372,42 @@ void guarded(int id, Fn fn) {
     fn();
   } catch (const ffb::Error& e) {
     complete(id, false, e.what(), nullptr, ffb::codeName(e.code));
+  } catch (const std::bad_alloc&) {
+    complete(id, false, "out of memory", nullptr, "LIMIT");
   } catch (const std::exception& e) {
     complete(id, false, e.what(), nullptr, "INTERNAL");
   }
+}
+
+// ---------------------------------------------------------------------------
+// Transcode sessions: a transcode whose video the page encodes (WebCodecs).
+// Like a reader, one executor thread runs its steps in order; packets coming
+// back from the page are queued on it between the steps.
+
+struct SessionTask {
+  int id;
+  ffb::Job job;
+  std::unique_ptr<ffb::TranscodeSession> session;
+  std::shared_ptr<Executor> exec = std::make_shared<Executor>();
+  // A packet that failed to go in: the next step reports it.
+  std::string error, errorCode;
+};
+
+std::map<int, std::shared_ptr<SessionTask>> sessions;
+
+std::shared_ptr<SessionTask> findSession(int id) {
+  std::lock_guard<std::mutex> l(tasksMutex);
+  auto it = sessions.find(id);
+  return it == sessions.end() ? nullptr : it->second;
+}
+
+void throwIfFailed(SessionTask& s) {
+  if (s.error.empty()) return;
+  ffb::Code code = ffb::Code::Internal;
+  for (auto c : {ffb::Code::InvalidArgument, ffb::Code::InvalidInput, ffb::Code::NoStream, ffb::Code::Unsupported,
+                 ffb::Code::Aborted, ffb::Code::Limit, ffb::Code::Io, ffb::Code::Internal})
+    if (s.errorCode == ffb::codeName(c)) code = c;
+  throw ffb::Error(code, s.error);
 }
 
 }  // namespace
@@ -389,7 +421,7 @@ EMSCRIPTEN_KEEPALIVE int ffb_start(const char* kind, const char* inputsJson, con
   t->kind = kind;
   t->options = options;
   try {
-    configure(t, json::parse(jobJson));
+    configure(t->id, t->job, json::parse(jobJson));
     for (const auto& j : json::parse(inputsJson)) t->inputs.push_back(parseInput(j, t->job));
     t->output = parseOutput(json::parse(outputJson));
   } catch (const std::exception& e) {
@@ -414,6 +446,8 @@ EMSCRIPTEN_KEEPALIVE void ffb_cancel(int id) {
   if (it != tasks.end()) it->second->job.cancel();
   auto r = readers.find(id);
   if (r != readers.end()) r->second->job.cancel();
+  auto s = sessions.find(id);
+  if (s != sessions.end()) s->second->job.cancel();
 }
 
 /// Opens a reader; the id doubles as the completion id of each step.
@@ -475,6 +509,108 @@ EMSCRIPTEN_KEEPALIVE void ffb_reader_close(int id) {
   r->job.cancel();
   r->exec->post([r]() { r->reader.reset(); });
   r->exec->stop();
+}
+
+/// Opens a transcode session; completes with the encoder config (or "null").
+/// The id doubles as the completion id of each step.
+EMSCRIPTEN_KEEPALIVE int ffb_session_open(const char* inputsJson, const char* outputJson, const char* options, const char* jobJson) {
+  auto s = std::make_shared<SessionTask>();
+  s->id = nextId++;
+  json ins, out, jj;
+  try {
+    ins = json::parse(inputsJson);
+    out = json::parse(outputJson);
+    jj = json::parse(jobJson);
+  } catch (const std::exception& e) {
+    complete(s->id, false, e.what(), nullptr, "INVALID_ARGUMENT");
+    return s->id;
+  }
+  configure(s->id, s->job, jj);
+  {
+    std::lock_guard<std::mutex> l(tasksMutex);
+    sessions[s->id] = s;
+  }
+  std::string o = options;
+  s->exec->post([s, ins, out, o]() {
+    guarded(s->id, [&] {
+      std::vector<ffb::Input> inputs;
+      for (const auto& j : ins) inputs.push_back(parseInput(j, s->job));
+      s->session = ffb::openTranscode(s->job, std::move(inputs), parseOutput(out), o);
+      complete(s->id, true, s->session->config(), nullptr, "");
+    });
+  });
+  return s->id;
+}
+
+/// The next frame for the page's encoder: JSON (timestamp, duration, keyframe, size) + I420 bytes, or "null" at the end.
+EMSCRIPTEN_KEEPALIVE void ffb_session_next(int id) {
+  auto s = findSession(id);
+  if (!s) return complete(id, false, "the session is closed", nullptr, "ABORTED");
+  s->exec->post([s]() {
+    guarded(s->id, [&] {
+      throwIfFailed(*s);
+      if (!s->session) throw ffb::Error(ffb::Code::Aborted, "the session is closed");
+      auto f = s->session->next();
+      if (!f) return complete(s->id, true, "null", nullptr, "");
+      json j = {{"timestamp", f->timestamp}, {"duration", f->duration}, {"keyframe", f->keyframe},
+                {"width", f->width}, {"height", f->height}};
+      complete(s->id, true, j.dump(), &f->data, "");
+    });
+  });
+}
+
+/// An encoded frame from the page. Takes ownership of data and config (from ffb_malloc).
+EMSCRIPTEN_KEEPALIVE void ffb_session_packet(int id, uint8_t* data, int size, double timestamp, int keyframe, uint8_t* config, int configSize) {
+  auto s = findSession(id);
+  if (!s) {
+    std::free(data);
+    std::free(config);
+    return;
+  }
+  s->exec->post([s, data, size, timestamp, keyframe, config, configSize]() {
+    std::unique_ptr<uint8_t, decltype(&std::free)> d(data, &std::free), c(config, &std::free);
+    if (!s->error.empty() || !s->session) return;
+    try {
+      s->session->packet(data, static_cast<size_t>(size), static_cast<int64_t>(timestamp), keyframe != 0, config,
+                         static_cast<size_t>(std::max(0, configSize)));
+    } catch (const ffb::Error& e) {
+      s->error = e.what();
+      s->errorCode = ffb::codeName(e.code);
+    } catch (const std::exception& e) {
+      s->error = e.what();
+      s->errorCode = "INTERNAL";
+    }
+  });
+}
+
+/// After the last packet: the result (JSON + bytes when in memory). The session ends.
+EMSCRIPTEN_KEEPALIVE void ffb_session_finish(int id, const char* encoder, int hardware) {
+  auto s = findSession(id);
+  if (!s) return complete(id, false, "the session is closed", nullptr, "ABORTED");
+  std::string name = encoder;
+  s->exec->post([s, name, hardware]() {
+    guarded(s->id, [&] {
+      throwIfFailed(*s);
+      if (!s->session) throw ffb::Error(ffb::Code::Aborted, "the session is closed");
+      ffb::Result r = s->session->finish(name, hardware != 0);
+      complete(s->id, true, r.json, &r.bytes, "");
+    });
+  });
+}
+
+/// Ends a session, finished or not.
+EMSCRIPTEN_KEEPALIVE void ffb_session_close(int id) {
+  std::shared_ptr<SessionTask> s;
+  {
+    std::lock_guard<std::mutex> l(tasksMutex);
+    auto it = sessions.find(id);
+    if (it == sessions.end()) return;
+    s = it->second;
+    sessions.erase(it);
+  }
+  s->job.cancel();
+  s->exec->post([s]() { s->session.reset(); });
+  s->exec->stop();
 }
 
 // Starts `threads` threads that wait for one another, then end: the runtime

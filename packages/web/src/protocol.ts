@@ -17,6 +17,8 @@ export interface WorkerJob {
   logLevel: string;
   progress: boolean;
   log: boolean;
+  /** A transcode's H.264 video through WebCodecs when the browser can (video.hardware "prefer" or "require"). */
+  webcodecs?: "prefer" | "require";
 }
 
 export type ToWorker =

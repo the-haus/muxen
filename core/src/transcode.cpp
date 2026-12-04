@@ -12,6 +12,7 @@
 // late still does).
 
 #include <algorithm>
+#include <set>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
@@ -352,7 +353,7 @@ std::vector<Candidate> encoderCandidates(const std::string& codecIn, const std::
       out.push_back({c, isHardwareEncoder(c)});
     if (hardware != "prefer") break;
   }
-  if (out.empty()) {
+  if (out.empty() && hardware != "require") {
     // findEncoder with "prefer" covers codecs it has no hardware table for.
     if (const AVCodec* c = findEncoder(codecIn, "prefer", type)) out.push_back({c, isHardwareEncoder(c)});
   }
@@ -415,6 +416,8 @@ struct OutVideo {
   // pts → duration of frames sent, for encoders that leave packet durations
   // out (VideoToolbox): without them the last frame wouldn't count.
   std::map<int64_t, int64_t> durations;
+  bool external = false;  // encoded by the caller (enc is set up, never opened)
+  int gop = 0;            // external: frames from one keyframe to the next
 };
 
 struct OutAudio {
@@ -529,19 +532,92 @@ class EncodeThread {
 };
 #endif
 
+struct GraphRun;
+struct JoinRun;
+
 class Engine {
  public:
-  Engine(Job& job, const std::vector<Input>& inputs, const Output& output, Options opt)
-      : job_(job), inputs_(inputs), output_(output), opt_(std::move(opt)) {}
+  /// `external`: an eligible video stream (H.264 into MP4/MOV/Matroska) is
+  /// encoded by the caller, frame by frame through nextExternal() and
+  /// externalPacket(), instead of by an FFmpeg encoder.
+  Engine(Job& job, const std::vector<Input>& inputs, const Output& output, Options opt, bool external = false);
+  ~Engine();
 
-  Result run();
-  Result runGraph();
+  Result run() {
+    start();
+    while (advance()) {}
+    return complete();
+  }
+
+  // The same job, step by step.
+  /// Opens the inputs and the output, plans the streams.
+  void start();
+  /// One step: a packet read, a frame through the graphs. False once every input is through.
+  bool advance();
+  /// Flushes the encoders and writes the trailer.
+  Result complete() {
+    JobScope scope(job_);
+    return finish(t0_);
+  }
+
+  // The external video encoder.
+  bool external() const { return video_.external; }
+  /// What the external encoder is to make: size, rate, bitrate, colour (JSON).
+  std::string externalConfig() const;
+  /// Runs until a frame for the external encoder is ready, or the end (nullopt).
+  std::optional<EncoderFrame> nextExternal();
+  /// One encoded frame back; `config` (avcC) comes with the first.
+  void externalPacket(const uint8_t* data, size_t size, int64_t timestamp, bool keyframe, const uint8_t* config, size_t configSize);
+  /// Writes the packets held back to measure the encoder's reordering.
+  void externalDrain();
+  void setExternalEncoder(std::string name, bool hardware) { externalName_ = std::move(name); video_.hardware = hardware; }
 
  private:
   Job& job_;
   const std::vector<Input>& inputs_;
   const Output& output_;
   Options opt_;
+  bool externalWanted_ = false;
+  int64_t t0_ = 0;
+  bool graphMode_ = false;
+  bool looping_ = true;  // advance(): still in the main loop, not the tail after it
+  bool done_ = false;    // advance(): everything is read
+  std::unique_ptr<GraphRun> graph_;
+  std::unique_ptr<JoinRun> join_;
+  // External encoding: frames waiting for the caller, and what each packet's
+  // timestamp (µs) stands for in the stream's time base.
+  std::deque<FramePtr> externalFrames_;
+  struct ExternalTime { int64_t pts, duration; };
+  std::map<int64_t, ExternalTime> externalTimes_;
+  int64_t externalSinceKey_ = -1;
+  int64_t externalLastDts_ = INT64_MIN;
+  // Decode timestamps for an encoder that reorders (B-frames: WebCodecs gives
+  // presentation times only). The first kExternalWindow packets are held to
+  // measure the reorder depth K; packet i then decodes at the (i-K)-th
+  // smallest presentation time, the first K before the first. K = 0 (no
+  // reordering): dts = pts, as written without the window.
+  static constexpr size_t kExternalWindow = 16;
+  std::vector<PacketPtr> externalHeld_;
+  std::multiset<int64_t> externalPts_;  // presentation times not yet used as a dts
+  int externalDepth_ = -1;              // K; -1 while measuring
+  int64_t externalCount_ = 0;           // packets given a dts
+  int64_t externalFirstPts_ = 0;
+  std::vector<int64_t> externalSeen_;  // the first presentation times, in decode order (for errors)
+  void externalWrite(PacketPtr pkt);
+  int64_t externalBitrate_ = 0;
+  std::string externalName_ = "external";
+  /// The caller has frames enough to work on: the steps stop pulling.
+  bool backlog() const { return video_.external && externalFrames_.size() >= 2; }
+  void openExternalVideo(const SourceVideo& src);
+
+  void startJoin();
+  bool stepJoin();
+  void startGraph();
+  bool stepGraph();
+  bool stepGraphTail();
+  void beginSegment(size_t index, InputFile& in, int vIdx, int aIdx, const Segment& seg);
+  bool stepSegment();
+  bool flushSegment();
 
   std::unique_ptr<OutputFile> out_;
   OutVideo video_;
@@ -571,7 +647,6 @@ class Engine {
   std::string audioChain(AVStream* ist, double base, const Segment& seg) const;
   void videoTail(std::vector<std::string>& f) const;
   void audioTail(std::vector<std::string>& f) const;
-  void runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const Segment& seg);
   Result finish(int64_t t0);
   void encodeVideo(AVFrame* frame);
   void encodeVideoNow(AVFrame* frame);
@@ -604,6 +679,35 @@ class Engine {
 #ifdef FFB_PIPELINE
   std::unique_ptr<EncodeThread> encodeThread_;  // last member: stopped before anything it uses goes
 #endif
+};
+
+/// One input of a join, between steps (see beginSegment).
+struct SegmentRun {
+  size_t index = 0;
+  AVFormatContext* fmt = nullptr;
+  Segment seg;
+  double cut = 0;
+  std::optional<double> stop;
+  CodecPtr vdec, adec;
+  Graph vg, ag;
+  AVStream* vst = nullptr;
+  AVStream* ast = nullptr;
+  FramePtr frame, filtered;
+  int64_t offsetUs = 0;
+  bool videoDone = false, audioDone = false, copyVideoStarted = false;
+  std::function<void(bool)> pullVideo;
+  std::function<void()> pullAudio;
+  std::function<void(AVCodecContext*, AVPacket*, Graph&, bool)> decodeInto;
+  bool read = false;   // every packet is read: flushing
+  int flushStage = 0;
+};
+
+/// Inputs joined end to end, between steps.
+struct JoinRun {
+  std::vector<std::unique_ptr<InputFile>> files;
+  bool multi = false;
+  size_t index = 0;                  // the input being read
+  std::unique_ptr<SegmentRun> seg;   // its state; null between inputs
 };
 
 // -- planning ----------------------------------------------------------------
@@ -813,6 +917,11 @@ void applyPreset(AVCodecContext* c, const VideoOpts& v, AVDictionary** dict, boo
 void Engine::openVideoEncoder(const SourceVideo& src) {
   VideoOpts& v = opt_.video;
   const AVOutputFormat* of = out_->fmt->oformat;
+  if (externalWanted_ && v.codec == "h264" && v.encoder.empty() && v.hardware != "never" && v.options.empty() &&
+      (v.pixelFormat.empty() || v.pixelFormat == "yuv420p") && (isMovFamily(of) || std::string(of->name) == "matroska")) {
+    openExternalVideo(src);
+    return;
+  }
   auto candidates = encoderCandidates(v.codec, v.encoder, v.hardware, AVMEDIA_TYPE_VIDEO);
   if (candidates.empty()) {
     if (v.hardware == "require") throw Error(Code::Unsupported, "no hardware " + v.codec + " encoder on this device");
@@ -1159,7 +1268,7 @@ void Engine::write(AVPacket* pkt, AVStream* st, AVRational from) {
       held_.push_back({std::move(copy), st, from});
       return;
     }
-    if (!extradataFromPacket(video_.st->codecpar, pkt))
+    if (video_.st->codecpar->extradata_size == 0 && !extradataFromPacket(video_.st->codecpar, pkt))
       job_.log(AV_LOG_WARNING, "[muxen] the first video packet has no parameter sets");
     startHeldOutput();
   }
@@ -1206,6 +1315,17 @@ void Engine::drainEncoder(AVCodecContext* enc, AVStream* st) {
 }
 
 void Engine::encodeVideo(AVFrame* frame) {
+  if (video_.external) {
+    if (!frame) return;  // the caller flushes its encoder
+    if (frame->pts <= video_.lastPts) frame->pts = video_.lastPts + 1;
+    video_.lastPts = frame->pts;
+    FramePtr ref(av_frame_clone(frame));
+    if (!ref) throw Error(Code::Internal, "out of memory");
+    externalFrames_.push_back(std::move(ref));
+    std::lock_guard<std::mutex> lock(writeMutex_);  // the meter reads it
+    video_.frames++;
+    return;
+  }
 #ifdef FFB_PIPELINE
   if (job_.threads != 1) {
     if (!encodeThread_) encodeThread_ = std::make_unique<EncodeThread>(job_, [this](AVFrame* f) { encodeVideoNow(f); });
@@ -1413,18 +1533,48 @@ void Engine::convertSubtitle(SubtitleConversion& c, AVPacket* pkt, double cut, s
 
 // -- one input -------------------------------------------------------------------
 
-void Engine::runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const Segment& seg) {
-  AVFormatContext* fmt = in.fmt;
+// The state of one segment lives in join_->seg (SegmentRun) between steps;
+// the names below are references to it, so the lambdas, which capture them,
+// stay valid from one step to the next.
+#define FFB_SEGMENT_STATE(S)                                                              \
+  auto& index = S.index;                                                                  \
+  auto& fmt = S.fmt;                                                                      \
+  auto& seg = S.seg;                                                                      \
+  auto& cut = S.cut;                                                                      \
+  auto& stop = S.stop;                                                                    \
+  auto& vdec = S.vdec;                                                                    \
+  auto& adec = S.adec;                                                                    \
+  auto& vg = S.vg;                                                                        \
+  auto& ag = S.ag;                                                                        \
+  auto& vst = S.vst;                                                                      \
+  auto& ast = S.ast;                                                                      \
+  auto& videoDone = S.videoDone;                                                          \
+  auto& audioDone = S.audioDone;                                                          \
+  auto& copyVideoStarted = S.copyVideoStarted;                                            \
+  auto& pullVideo = S.pullVideo;                                                          \
+  auto& pullAudio = S.pullAudio;                                                          \
+  auto& decodeInto = S.decodeInto;                                                        \
+  auto& frame = S.frame;                                                                  \
+  auto& filtered = S.filtered;                                                            \
+  auto& offsetUs = S.offsetUs;                                                            \
+  (void)frame, (void)filtered, (void)offsetUs, (void)index, (void)fmt, (void)seg, (void)cut, (void)stop, (void)vdec, (void)adec, (void)vg, \
+      (void)ag, (void)vst, (void)ast, (void)videoDone, (void)audioDone, (void)copyVideoStarted, \
+      (void)pullVideo, (void)pullAudio, (void)decodeInto
+
+void Engine::beginSegment(size_t segIndex, InputFile& in, int vIdx, int aIdx, const Segment& segment) {
+  join_->seg = std::make_unique<SegmentRun>();
+  SegmentRun& S = *join_->seg;
+  FFB_SEGMENT_STATE(S);
+  index = segIndex;
+  seg = segment;
+  fmt = in.fmt;
   double base = fmt->start_time != AV_NOPTS_VALUE ? static_cast<double>(fmt->start_time) / AV_TIME_BASE : 0;
-  double cut = base + seg.start.value_or(0);
-  std::optional<double> stop;
+  cut = base + seg.start.value_or(0);
   if (seg.end) stop = base + *seg.end;
 
   // Decoders and graphs for what we encode.
-  CodecPtr vdec, adec;
-  Graph vg, ag;
-  AVStream* vst = vIdx >= 0 ? fmt->streams[vIdx] : nullptr;
-  AVStream* ast = aIdx >= 0 ? fmt->streams[aIdx] : nullptr;
+  vst = vIdx >= 0 ? fmt->streams[vIdx] : nullptr;
+  ast = aIdx >= 0 ? fmt->streams[aIdx] : nullptr;
   if (vst && video_.enc) {
     vdec = openDecoder(job_, vst, false, opt_.limits.maxPixels.value_or(0));
     std::string args = videoSourceArgs(vdec.get(), vst->time_base);
@@ -1435,10 +1585,6 @@ void Engine::runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const S
     std::string args = audioSourceArgs(adec.get(), ast->time_base);
     ag = buildGraph(job_, "abuffer", args, "abuffersink", audioChain(ast, base, seg));
   }
-  std::vector<AVStream*> subIn;
-  if (index == 0)
-    for (auto& [i, ost] : subtitleCopies_) { (void)ost; subIn.push_back(fmt->streams[i]); }
-
   if (seg.start && *seg.start > 0) {
     if (!seekBefore(job_, fmt, vIdx, cut)) {
       // Unseekable input: decode from the start; the trim filter discards.
@@ -1446,14 +1592,14 @@ void Engine::runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const S
     }
   }
 
-  auto frame = makeFrame();
-  auto filtered = makeFrame();
-  const int64_t offsetUs = offsetUs_;
-  bool videoDone = !vst, audioDone = !ast;
-  bool copyVideoStarted = false;
+  S.frame = makeFrame();
+  S.filtered = makeFrame();
+  S.offsetUs = offsetUs_;
+  videoDone = !vst;
+  audioDone = !ast;
 
-  auto pullVideo = [&](bool flush) {
-    while (!vg.eof) {
+  pullVideo = [&](bool flush) {
+    while (!vg.eof && !backlog()) {
       JobScope scope(job_);
       int ret = av_buffersink_get_frame(vg.sink, filtered.get());
       if (ret == AVERROR(EAGAIN)) return;
@@ -1471,7 +1617,7 @@ void Engine::runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const S
     }
     (void)flush;
   };
-  auto pullAudio = [&]() {
+  pullAudio = [&]() {
     while (!ag.eof) {
       JobScope scope(job_);
       int ret = av_buffersink_get_frame(ag.sink, filtered.get());
@@ -1488,7 +1634,7 @@ void Engine::runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const S
       av_frame_unref(filtered.get());
     }
   };
-  auto decodeInto = [&](AVCodecContext* dec, AVPacket* pkt, Graph& g, bool isVideo) {
+  decodeInto = [&](AVCodecContext* dec, AVPacket* pkt, Graph& g, bool isVideo) {
     JobScope scope(job_);
     int ret = avcodec_send_packet(dec, pkt);
     auto overPixels = [&] {
@@ -1521,21 +1667,31 @@ void Engine::runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const S
     }
   };
 
-  // Demux.
-  while (true) {
+}
+
+// Demux: one packet. False when the segment is read.
+bool Engine::stepSegment() {
+  SegmentRun& S = *join_->seg;
+  FFB_SEGMENT_STATE(S);
+  {
     job_.throwIfCancelled();
+    // Frames the external encoder had no room for yet.
+    if (video_.external && vg.graph && !vg.eof) {
+      pullVideo(false);
+      if (backlog()) return true;
+    }
     bool encodedDone = (!vg.graph || videoDone) && (!ag.graph || audioDone);
     bool copyDone = (!video_.copy || videoDone) && (!audio_.copy || audioDone);
-    if (encodedDone && copyDone && (vg.graph || ag.graph || video_.copy || audio_.copy)) break;
+    if (encodedDone && copyDone && (vg.graph || ag.graph || video_.copy || audio_.copy)) return false;
     int ret;
     {
       JobScope scope(job_);
       ret = av_read_frame(fmt, pkt_.get());
     }
-    if (ret == AVERROR_EOF || (ret == AVERROR(EIO) && avio_feof(fmt->pb))) break;
+    if (ret == AVERROR_EOF || (ret == AVERROR(EIO) && avio_feof(fmt->pb))) return false;
     if (ret < 0) {
       if (job_.cancelled()) throw Error(Code::Aborted, "aborted");
-      if (ret == AVERROR_INVALIDDATA) { job_.log(AV_LOG_WARNING, "[muxen] skipped damaged data"); continue; }
+      if (ret == AVERROR_INVALIDDATA) { job_.log(AV_LOG_WARNING, "[muxen] skipped damaged data"); return true; }
       check(job_, ret, Code::InvalidInput, "reading the input");
     }
     AVPacket* pkt = pkt_.get();
@@ -1579,13 +1735,29 @@ void Engine::runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const S
     }
     av_packet_unref(pkt);
   }
+  return true;
+}
 
-  // Flush decoders and graphs of this segment (the encoders stay open).
-  if (vdec && !vg.eof) {
-    decodeInto(vdec.get(), nullptr, vg, true);
-    JobScope scope(job_);
-    (void)av_buffersrc_add_frame(vg.src, nullptr);
-    pullVideo(true);
+// Flushes the segment's decoders and graphs (the encoders stay open). True while there's more.
+bool Engine::flushSegment() {
+  SegmentRun& S = *join_->seg;
+  FFB_SEGMENT_STATE(S);
+  if (S.flushStage == 0) {
+    S.flushStage = 1;
+    if (vdec && !vg.eof) {
+      decodeInto(vdec.get(), nullptr, vg, true);
+      JobScope scope(job_);
+      (void)av_buffersrc_add_frame(vg.src, nullptr);
+      pullVideo(true);
+    }
+  }
+  if (S.flushStage == 1) {
+    // The external encoder took frames one batch at a time: the rest.
+    if (vdec && !vg.eof && video_.external) {
+      pullVideo(true);
+      if (!vg.eof && backlog()) return true;
+    }
+    S.flushStage = 2;
   }
   if (adec && !ag.eof) {
     decodeInto(adec.get(), nullptr, ag, false);
@@ -1593,16 +1765,254 @@ void Engine::runSegment(size_t index, InputFile& in, int vIdx, int aIdx, const S
     (void)av_buffersrc_add_frame(ag.src, nullptr);
     pullAudio();
   }
+  return false;
+}
+
+#undef FFB_SEGMENT_STATE
+
+
+// -- the external video encoder ------------------------------------------------------
+//
+// The caller (WebCodecs in a browser) encodes the video: the encoder context
+// is set up as for an FFmpeg encoder, for the stream's parameters and the
+// graphs' target, but never opened. Frames queue in externalFrames_ until
+// the caller takes them; its packets are muxed in write() like any others.
+
+namespace {
+const char* webPrimaries(int p) {
+  switch (p) {
+    case AVCOL_PRI_BT709: return "bt709";
+    case AVCOL_PRI_BT470BG: return "bt470bg";
+    case AVCOL_PRI_SMPTE170M: return "smpte170m";
+    case AVCOL_PRI_BT2020: return "bt2020";
+    case AVCOL_PRI_SMPTE432: return "smpte432";
+    default: return nullptr;
+  }
+}
+const char* webTransfer(int t) {
+  switch (t) {
+    case AVCOL_TRC_BT709: return "bt709";
+    case AVCOL_TRC_SMPTE170M: return "smpte170m";
+    case AVCOL_TRC_IEC61966_2_1: return "iec61966-2-1";
+    case AVCOL_TRC_LINEAR: return "linear";
+    case AVCOL_TRC_SMPTE2084: return "pq";
+    case AVCOL_TRC_ARIB_STD_B67: return "hlg";
+    default: return nullptr;
+  }
+}
+const char* webMatrix(int m) {
+  switch (m) {
+    case AVCOL_SPC_RGB: return "rgb";
+    case AVCOL_SPC_BT709: return "bt709";
+    case AVCOL_SPC_BT470BG: return "bt470bg";
+    case AVCOL_SPC_SMPTE170M: return "smpte170m";
+    case AVCOL_SPC_BT2020_NCL: return "bt2020-ncl";
+    default: return nullptr;
+  }
+}
+}  // namespace
+
+void Engine::openExternalVideo(const SourceVideo& src) {
+  VideoOpts& v = opt_.video;
+  int sw = src.width, sh = src.height;
+  if (sw <= 0 || sh <= 0) throw Error(Code::InvalidInput, "the video has no size");
+  AVRational srcRate = src.frameRate;
+  double fps = v.fps.value_or(srcRate.num > 0 && srcRate.den > 0 ? av_q2d(srcRate) : 30.0);
+  if (v.maxFps && fps > *v.maxFps) fps = *v.maxFps;
+  if (fps <= 0 || fps > 1000) fps = 30;
+  video_.cfr = v.fps.has_value() || (v.maxFps && av_q2d(srcRate) > *v.maxFps);
+  video_.frameRate = av_d2q(fps, 1001000);
+  auto [w, h] = targetSize(sw, sh, v, true);
+  if (opt_.limits.maxWidth && w > *opt_.limits.maxWidth) throw Error(Code::Limit, "the output is wider than limits.maxWidth");
+  if (opt_.limits.maxHeight && h > *opt_.limits.maxHeight) throw Error(Code::Limit, "the output is taller than limits.maxHeight");
+
+  CodecPtr c(avcodec_alloc_context3(nullptr));
+  if (!c) throw Error(Code::Internal, "out of memory");
+  c->codec_type = AVMEDIA_TYPE_VIDEO;
+  c->codec_id = AV_CODEC_ID_H264;
+  c->width = w;
+  c->height = h;
+  c->pix_fmt = AV_PIX_FMT_YUV420P;
+  c->sample_aspect_ratio = {1, 1};
+  c->framerate = video_.frameRate;
+  c->time_base = video_.cfr ? av_inv_q(video_.frameRate) : AVRational{1, 90000};
+  // As for an FFmpeg encoder: the source's colour, SDR BT.709 from HDR, BT.709 from RGB.
+  c->color_range = src.range == AVCOL_RANGE_UNSPECIFIED ? AVCOL_RANGE_MPEG : src.range;
+  c->color_primaries = src.primaries;
+  c->color_trc = src.trc;
+  c->colorspace = src.space;
+  const bool srcHdr = src.trc == AVCOL_TRC_SMPTE2084 || src.trc == AVCOL_TRC_ARIB_STD_B67;
+  if (srcHdr) {
+    c->color_trc = AVCOL_TRC_BT709;
+    c->color_primaries = AVCOL_PRI_BT709;
+    c->colorspace = AVCOL_SPC_BT709;
+    c->color_range = AVCOL_RANGE_MPEG;
+  }
+  const AVPixFmtDescriptor* sdesc = av_pix_fmt_desc_get(src.format);
+  bool srcRgb = src.space == AVCOL_SPC_RGB || (sdesc && (sdesc->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL)));
+  if (srcRgb) {
+    c->colorspace = AVCOL_SPC_BT709;
+    c->color_range = AVCOL_RANGE_MPEG;
+  }
+  video_.toneMap = srcHdr;
+  // Browsers' encoders write the colour they're told: the stream is always
+  // tagged. Untagged pictures are BT.709 in HD and BT.601 below, as players
+  // take them; the graph converts them to it (FFmpeg reads untagged as BT.601),
+  // so they look as they did.
+  bool hd = w >= 1280 || h >= 720;
+  if (c->colorspace == AVCOL_SPC_UNSPECIFIED) c->colorspace = hd ? AVCOL_SPC_BT709 : AVCOL_SPC_SMPTE170M;
+  if (c->color_primaries == AVCOL_PRI_UNSPECIFIED) c->color_primaries = hd ? AVCOL_PRI_BT709 : AVCOL_PRI_SMPTE170M;
+  if (c->color_trc == AVCOL_TRC_UNSPECIFIED) c->color_trc = hd ? AVCOL_TRC_BT709 : AVCOL_TRC_SMPTE170M;
+  video_.sinkColorspace = c->colorspace;
+  video_.sinkRange = c->color_range;
+
+  double pixelsPerSecond = static_cast<double>(w) * h * std::max(1.0, fps);
+  int q = std::clamp(v.quality.value_or(70), 0, 100);
+  externalBitrate_ = v.bitrate.value_or(static_cast<int64_t>(pixelsPerSecond * 0.01 * std::pow(2.0, q / 20.0)));
+  if (v.maxBitrate) externalBitrate_ = std::min(externalBitrate_, *v.maxBitrate);
+  c->bit_rate = externalBitrate_;
+  if (v.crf) job_.log(AV_LOG_VERBOSE, "[muxen] crf doesn't apply to the external encoder: quality sets its bitrate");
+
+  video_.external = true;
+  video_.gop = std::max(1, static_cast<int>(std::lround(fps * v.keyframeInterval)));
+  video_.width = w;
+  video_.height = h;
+  video_.pixFmt = AV_PIX_FMT_YUV420P;
+  video_.st = newStream();
+  check(job_, avcodec_parameters_from_context(video_.st->codecpar, c.get()), Code::Internal, "video parameters");
+  video_.st->time_base = c->time_base;
+  video_.st->avg_frame_rate = video_.frameRate;
+  video_.enc = std::move(c);
+}
+
+std::string Engine::externalConfig() const {
+  const AVCodecContext* c = video_.enc.get();
+  json colour = json::object();
+  if (auto p = webPrimaries(c->color_primaries)) colour["primaries"] = p;
+  if (auto t = webTransfer(c->color_trc)) colour["transfer"] = t;
+  if (auto m = webMatrix(c->colorspace)) colour["matrix"] = m;
+  colour["fullRange"] = c->color_range == AVCOL_RANGE_JPEG;
+  json j = {{"codec", "h264"},
+            {"width", video_.width},
+            {"height", video_.height},
+            {"frameRate", av_q2d(video_.frameRate)},
+            {"bitrate", externalBitrate_},
+            {"keyframeInterval", opt_.video.keyframeInterval},
+            {"gop", video_.gop},
+            {"profile", opt_.video.profile},
+            {"preset", opt_.video.preset},
+            {"hardware", opt_.video.hardware},
+            {"colour", colour}};
+  return j.dump();
+}
+
+std::optional<EncoderFrame> Engine::nextExternal() {
+  while (externalFrames_.empty() && advance()) {}
+  if (externalFrames_.empty()) return std::nullopt;
+  FramePtr f = std::move(externalFrames_.front());
+  externalFrames_.pop_front();
+  if (f->format != AV_PIX_FMT_YUV420P) throw Error(Code::Internal, "a frame for the external encoder isn't yuv420p");
+  AVRational tb = video_.enc->time_base;
+  int64_t dur = f->duration > 0 ? f->duration : std::max<int64_t>(1, av_rescale_q(1, av_inv_q(video_.frameRate), tb));
+  EncoderFrame out;
+  out.timestamp = av_rescale_q(f->pts, tb, AVRational{1, 1000000});
+  out.duration = av_rescale_q(dur, tb, AVRational{1, 1000000});
+  externalTimes_[out.timestamp] = {f->pts, dur};
+  if (externalTimes_.size() > 4096) externalTimes_.erase(externalTimes_.begin());  // frames the encoder dropped
+  out.keyframe = externalSinceKey_ < 0 || externalSinceKey_ + 1 >= video_.gop;
+  externalSinceKey_ = out.keyframe ? 0 : externalSinceKey_ + 1;
+  out.width = f->width;
+  out.height = f->height;
+  int size = av_image_get_buffer_size(AV_PIX_FMT_YUV420P, f->width, f->height, 1);
+  if (size < 0) throw Error(Code::Internal, "a frame for the external encoder has no size");
+  out.data.resize(size);
+  check(job_, av_image_copy_to_buffer(out.data.data(), size, f->data, f->linesize, AV_PIX_FMT_YUV420P, f->width, f->height, 1),
+        Code::Internal, "copying a frame");
+  return out;
+}
+
+void Engine::externalPacket(const uint8_t* data, size_t size, int64_t timestamp, bool keyframe, const uint8_t* config, size_t configSize) {
+  JobScope scope(job_);
+  if (!video_.external) throw Error(Code::Internal, "no external encoder");
+  auto it = externalTimes_.find(timestamp);
+  if (it == externalTimes_.end())
+    throw Error(Code::Internal, "the external encoder returned a frame it wasn't given (" + std::to_string(timestamp) + " µs)");
+  ExternalTime t = it->second;
+  externalTimes_.erase(it);
+  AVCodecParameters* par = video_.st->codecpar;
+  if (config && configSize > 0 && par->extradata_size == 0) {
+    if (configSize > (1u << 20)) throw Error(Code::Internal, "the external encoder's configuration is too large");
+    par->extradata = static_cast<uint8_t*>(av_mallocz(configSize + AV_INPUT_BUFFER_PADDING_SIZE));
+    if (!par->extradata) throw Error(Code::Internal, "out of memory");
+    std::memcpy(par->extradata, config, configSize);
+    par->extradata_size = static_cast<int>(configSize);
+  }
+  if (par->extradata_size == 0) throw Error(Code::Internal, "the external encoder gave no avcC with its first frame");
+  if (size == 0 || size > static_cast<size_t>(INT32_MAX - AV_INPUT_BUFFER_PADDING_SIZE)) throw Error(Code::Internal, "an empty or oversized packet");
+  PacketPtr pkt = makePacket();
+  check(job_, av_new_packet(pkt.get(), static_cast<int>(size)), Code::Internal, "a packet");
+  std::memcpy(pkt->data, data, size);
+  pkt->pts = pkt->dts = t.pts;
+  pkt->duration = t.duration;
+  if (keyframe) pkt->flags |= AV_PKT_FLAG_KEY;
+  if (externalDepth_ >= 0) return externalWrite(std::move(pkt));
+  externalHeld_.push_back(std::move(pkt));
+  if (externalHeld_.size() >= kExternalWindow) externalDrain();
+}
+
+void Engine::externalDrain() {
+  if (externalDepth_ >= 0 || !video_.external) return;
+  // K: how far a packet's place in decode order is past its place in
+  // presentation order, at most (0 without B-frames).
+  std::vector<int64_t> sorted;
+  for (auto& p : externalHeld_) sorted.push_back(p->pts);
+  std::sort(sorted.begin(), sorted.end());
+  int depth = 0;
+  for (size_t i = 0; i < externalHeld_.size(); i++) {
+    auto rank = std::lower_bound(sorted.begin(), sorted.end(), externalHeld_[i]->pts) - sorted.begin();
+    depth = std::max(depth, static_cast<int>(static_cast<int64_t>(i) - rank));
+  }
+  // Seen reordering at all: allow for more later (a B-pyramid that deepens).
+  // A larger K is always safe: earlier decode times, still in order.
+  if (depth > 0) depth = std::max(depth, 4);
+  externalDepth_ = depth;
+  if (depth > 0) job_.log(AV_LOG_VERBOSE, "[muxen] the external encoder reorders frames (depth " + std::to_string(depth) + ")");
+  if (!externalHeld_.empty()) externalFirstPts_ = sorted.front();
+  std::vector<PacketPtr> held = std::move(externalHeld_);
+  externalHeld_.clear();
+  for (auto& p : held) externalWrite(std::move(p));
+}
+
+void Engine::externalWrite(PacketPtr pkt) {
+  if (externalDepth_ > 0) {
+    externalPts_.insert(pkt->pts);
+    int64_t i = externalCount_++;
+    if (i < externalDepth_) {
+      // Before the first frame shown, one frame duration apart.
+      pkt->dts = externalFirstPts_ - (externalDepth_ - i) * std::max<int64_t>(1, pkt->duration);
+    } else {
+      pkt->dts = *externalPts_.begin();
+      externalPts_.erase(externalPts_.begin());
+    }
+  }
+  if (externalSeen_.size() < 48) externalSeen_.push_back(pkt->pts);
+  if (pkt->dts <= externalLastDts_ || pkt->dts > pkt->pts) {
+    std::string seen;
+    for (int64_t p : externalSeen_) seen += (seen.empty() ? "" : " ") + std::to_string(p);
+    throw Error(Code::Unsupported, "the external encoder reorders frames further than its first " +
+                                       std::to_string(kExternalWindow) + " showed (B-frames; depth " + std::to_string(externalDepth_) +
+                                       ", presentation times in decode order: " + seen + ")");
+  }
+  externalLastDts_ = pkt->dts;
+  write(pkt.get(), video_.st, video_.enc->time_base);
 }
 
 // -- the whole job -----------------------------------------------------------------
 
-Result Engine::run() {
-  JobScope scope(job_);
-  int64_t t0 = av_gettime_relative();
-
+void Engine::startJoin() {
+  join_ = std::make_unique<JoinRun>();
   // Open every input first: fail fast on a bad one, and know the total length.
-  std::vector<std::unique_ptr<InputFile>> files;
+  auto& files = join_->files;
   for (const auto& in : inputs_) files.push_back(std::make_unique<InputFile>(job_, in, true));
   for (size_t i = 0; i < files.size(); i++) {
     double d = files[i]->duration();
@@ -1769,10 +2179,11 @@ Result Engine::run() {
   AVDictionary* muxOpts = nullptr;
   if (!opt_.faststart) av_dict_set(&muxOpts, "movflags", "", 0);
   meter_ = std::make_unique<ProgressMeter>(job_, totalDuration_);
-  if (video_.enc && !video_.copy && !coverOut && video_.st->codecpar->extradata_size == 0 &&
-      (out_->fmt->oformat->flags & AVFMT_GLOBALHEADER) && !isMovFamily(out_->fmt->oformat) &&
-      (video_.st->codecpar->codec_id == AV_CODEC_ID_H264 || video_.st->codecpar->codec_id == AV_CODEC_ID_HEVC))
-    headerHeld_ = true;  // MP4/MOV take the avcC from the first packet themselves (delay_moov / moov-last)
+  if (video_.external ||
+      (video_.enc && !video_.copy && !coverOut && video_.st->codecpar->extradata_size == 0 &&
+       (out_->fmt->oformat->flags & AVFMT_GLOBALHEADER) && !isMovFamily(out_->fmt->oformat) &&
+       (video_.st->codecpar->codec_id == AV_CODEC_ID_H264 || video_.st->codecpar->codec_id == AV_CODEC_ID_HEVC)))
+    headerHeld_ = true;  // external: the avcC comes with the first packet  // MP4/MOV take the avcC from the first packet themselves (delay_moov / moov-last)
   else
     out_->writeHeader(&muxOpts);
   av_dict_free(&muxOpts);
@@ -1787,24 +2198,41 @@ Result Engine::run() {
     check(job_, av_write_frame(out_->fmt, pic.get()), Code::Io, "writing the cover");
   }
 
-  for (size_t i = 0; i < files.size(); i++) {
+  join_->multi = multi;
+}
+
+// The inputs one after another: a segment's packets, its flush, then what follows it.
+bool Engine::stepJoin() {
+  JoinRun& J = *join_;
+  auto& files = J.files;
+  size_t i = J.index;
+  if (!J.seg) {
+    if (i >= files.size()) return false;
     InputFile& in = *files[i];
     int vi = video_.st ? in.bestStream(AVMEDIA_TYPE_VIDEO, i == 0 ? opt_.video.stream : -1) : -1;
     if (vi >= 0 && (in.fmt->streams[vi]->disposition & AV_DISPOSITION_ATTACHED_PIC)) vi = -1;  // a cover is no video
     int ai = audio_.st ? in.bestStream(AVMEDIA_TYPE_AUDIO, i == 0 ? opt_.audio.stream : -1) : -1;
     segmentEndUs_ = offsetUs_;
-    runSegment(i, in, vi, ai, opt_.segments[i]);
-    // A joined input with no video: black, as long as its audio.
-    if (multi && segmentEndUs_ > offsetUs_) padVideoTo(segmentEndUs_);
-    if (audio_.enc && segmentEndUs_ > offsetUs_) {
-      // Keep the audio as long as the video: silence where this input had none
-      // (or less than its video).
-      padAudioTo(av_rescale_q(segmentEndUs_, AV_TIME_BASE_Q, audio_.enc->time_base));
-    }
-    offsetUs_ = std::max(segmentEndUs_, offsetUs_);
-    files[i].reset();  // release the input as soon as it's done
+    beginSegment(i, in, vi, ai, opt_.segments[i]);
+    return true;
   }
-  return finish(t0);
+  if (!J.seg->read) {
+    if (!stepSegment()) J.seg->read = true;
+    return true;
+  }
+  if (flushSegment()) return true;
+  J.seg.reset();
+  // A joined input with no video: black, as long as its audio.
+  if (J.multi && segmentEndUs_ > offsetUs_) padVideoTo(segmentEndUs_);
+  if (audio_.enc && segmentEndUs_ > offsetUs_) {
+    // Keep the audio as long as the video: silence where this input had none
+    // (or less than its video).
+    padAudioTo(av_rescale_q(segmentEndUs_, AV_TIME_BASE_Q, audio_.enc->time_base));
+  }
+  offsetUs_ = std::max(segmentEndUs_, offsetUs_);
+  files[i].reset();  // release the input as soon as it's done
+  J.index++;
+  return true;
 }
 
 // Flushes the encoders, closes the output and describes it.
@@ -1831,7 +2259,7 @@ Result Engine::finish(int64_t t0) {
   if (video_.st) {
     json v = json::object();
     v["codec"] = avcodec_get_name(video_.st->codecpar->codec_id);
-    v["encoder"] = video_.copy ? json(nullptr) : json(video_.enc->codec->name);
+    v["encoder"] = video_.copy ? json(nullptr) : video_.external ? json(externalName_) : json(video_.enc->codec->name);
     v["copied"] = video_.copy;
     v["hardware"] = video_.hardware;
     v["width"] = video_.st->codecpar->width;
@@ -2047,15 +2475,69 @@ bool isImageInput(const InputFile& f, const AVStream* st) {
   return pic && (n.find("_pipe") != std::string::npos || n == "image2" || (st->disposition & AV_DISPOSITION_ATTACHED_PIC));
 }
 
-Result Engine::runGraph() {
+/// A filter graph over several inputs, between steps (see startGraph).
+struct GraphRun {
+  std::unique_ptr<AuxFiles> aux;
+  std::vector<GIn> ins;
+  Graph g;
+  AVFilterContext* vsink = nullptr;
+  AVFilterContext* asink = nullptr;
+  Graph vt, at;
+  AVChromaLocation tailChroma = AVCHROMA_LOC_UNSPECIFIED;
+  FramePtr mainFrame, tailFrame, frame;
+  bool vMainEof = true, aMainEof = true;
+  bool tailClosed[2] = {false, false};
+  std::function<void(bool)> drainTail, pullMain;
+  std::function<void(GIn&, GStream&)> updateStreamState;
+  std::function<void(GIn&, GStream&, AVFrame*)> push;
+  std::function<void(GIn&)> closeInput, feed;
+  std::function<bool(GIn&)> allClosed;
+  std::function<void(GIn&, GStream&, AVPacket*)> decode;
+  std::function<double()> estimate;
+};
+
+Engine::Engine(Job& job, const std::vector<Input>& inputs, const Output& output, Options opt, bool external)
+    : job_(job), inputs_(inputs), output_(output), opt_(std::move(opt)), externalWanted_(external) {
+  graphMode_ = opt_.graphMode;
+}
+
+Engine::~Engine() {
+  // Inputs, decoders and graphs go before the output and the encoders, as they would at the end of a run.
+  graph_.reset();
+  join_.reset();
+}
+
+void Engine::start() {
   JobScope scope(job_);
-  int64_t t0 = av_gettime_relative();
+  t0_ = av_gettime_relative();
+  if (graphMode_) startGraph();
+  else startJoin();
+}
+
+bool Engine::advance() {
+  if (done_) return false;
+  JobScope scope(job_);
+  if (!graphMode_) {
+    done_ = !stepJoin();
+  } else if (looping_) {
+    if (!stepGraph()) looping_ = false;
+  } else {
+    done_ = !stepGraphTail();
+  }
+  return !done_;
+}
+
+void Engine::startGraph() {
+  graph_ = std::make_unique<GraphRun>();
+  GraphRun& R = *graph_;
   const size_t n = opt_.graphInputs.size();
-  AuxFiles aux(job_, inputs_, n, opt_.files);
+  R.aux = std::make_unique<AuxFiles>(job_, inputs_, n, opt_.files);
+  AuxFiles& aux = *R.aux;
   const std::string desc = aux.substitute(opt_.graph);
 
   // Inputs: opened first, so a bad one fails before anything is written.
-  std::vector<GIn> ins(n);
+  auto& ins = R.ins;
+  ins.resize(n);
   for (size_t i = 0; i < n; i++) {
     GIn& in = ins[i];
     in.o = opt_.graphInputs[i];
@@ -2086,7 +2568,8 @@ Result Engine::runGraph() {
                    (!audioContainer || opt_.video.explicitlyRequested);
   bool wantAudio = opt_.audio.enabled && !opt_.mapAudio.off && of->audio_codec != AV_CODEC_ID_NONE && ofName.rfind("image2", 0) != 0;
 
-  Graph g = newGraph(job_);
+  R.g = newGraph(job_);
+  Graph& g = R.g;
   AVFilterGraph* fg = g.graph.get();
   int filterCount = 0;
   auto uniq = [&](const char* p) { return std::string(p) + "_" + std::to_string(filterCount++); };
@@ -2216,8 +2699,8 @@ Result Engine::runGraph() {
     return {co.p->filter_ctx, static_cast<unsigned>(co.p->pad_idx)};
   };
 
-  AVFilterContext* vsink = nullptr;
-  AVFilterContext* asink = nullptr;
+  auto& vsink = R.vsink;
+  auto& asink = R.asink;
   auto makeSink = [&](AVMediaType t) {
     AVFilterContext* s = nullptr;
     const char* name = t == AVMEDIA_TYPE_VIDEO ? "buffersink" : t == AVMEDIA_TYPE_AUDIO ? "abuffersink" : nullptr;
@@ -2294,8 +2777,9 @@ Result Engine::runGraph() {
   }
 
   // Encoders, from what the graph puts out; then the small graphs fitting frames to them.
-  Graph vt, at;
-  AVChromaLocation tailChroma = AVCHROMA_LOC_UNSPECIFIED;
+  auto& vt = R.vt;
+  auto& at = R.at;
+  auto& tailChroma = R.tailChroma;
   if (vsink) {
     VideoOpts& v = opt_.video;
     if (v.codec == "copy") throw Error(Code::InvalidArgument, "video can't be copied through a filter graph; give a codec");
@@ -2374,8 +2858,8 @@ Result Engine::runGraph() {
   AVDictionary* muxOpts = nullptr;
   if (!opt_.faststart) av_dict_set(&muxOpts, "movflags", "", 0);
   meter_ = std::make_unique<ProgressMeter>(job_, opt_.outDuration.value_or(0));
-  if (video_.enc && video_.st->codecpar->extradata_size == 0 && (of->flags & AVFMT_GLOBALHEADER) && !isMovFamily(of) &&
-      (video_.st->codecpar->codec_id == AV_CODEC_ID_H264 || video_.st->codecpar->codec_id == AV_CODEC_ID_HEVC))
+  if (video_.external || (video_.enc && video_.st->codecpar->extradata_size == 0 && (of->flags & AVFMT_GLOBALHEADER) && !isMovFamily(of) &&
+                           (video_.st->codecpar->codec_id == AV_CODEC_ID_H264 || video_.st->codecpar->codec_id == AV_CODEC_ID_HEVC)))
     headerHeld_ = true;
   else {
     try {
@@ -2389,14 +2873,21 @@ Result Engine::runGraph() {
 
   // -- running it
 
-  auto mainFrame = makeFrame();
-  auto tailFrame = makeFrame();
-  auto frame = makeFrame();
-  bool vMainEof = !vsink, aMainEof = !asink;
+  R.mainFrame = makeFrame();
+  R.tailFrame = makeFrame();
+  R.frame = makeFrame();
+  auto& mainFrame = R.mainFrame;
+  auto& tailFrame = R.tailFrame;
+  auto& frame = R.frame;
+  auto& vMainEof = R.vMainEof;
+  auto& aMainEof = R.aMainEof;
+  vMainEof = !vsink;
+  aMainEof = !asink;
 
-  auto drainTail = [&](bool video) {
+  auto& drainTail = R.drainTail;
+  drainTail = [&](bool video) {
     Graph& t = video ? vt : at;
-    while (!t.eof) {
+    while (!t.eof && !(video && backlog())) {
       int r;
       {
         JobScope s(job_);
@@ -2422,12 +2913,14 @@ Result Engine::runGraph() {
     }
   };
   // Takes what the graph has for one output, until it needs input (EAGAIN) or ends.
-  auto pullMain = [&](bool video) {
+  auto& pullMain = R.pullMain;
+  pullMain = [&](bool video) {
     AVFilterContext* sink = video ? vsink : asink;
     bool& eof = video ? vMainEof : aMainEof;
     Graph& t = video ? vt : at;
     while (!eof) {
       job_.throwIfCancelled();
+      if (backlog()) return;
       int r;
       {
         JobScope s(job_);
@@ -2461,7 +2954,8 @@ Result Engine::runGraph() {
     }
   };
 
-  auto updateStreamState = [&](GIn& in, GStream& gs) {
+  auto& updateStreamState = R.updateStreamState;
+  updateStreamState = [&](GIn& in, GStream& gs) {
     bool all = true;
     for (auto* s : gs.srcs) all &= av_buffersrc_get_status(s) != 0;
     if (all && !gs.closed) {
@@ -2470,7 +2964,8 @@ Result Engine::runGraph() {
     }
     (void)in;
   };
-  auto push = [&](GIn& in, GStream& gs, AVFrame* f) {
+  auto& push = R.push;
+  push = [&](GIn& in, GStream& gs, AVFrame* f) {
     for (auto* s : gs.srcs) {
       if (av_buffersrc_get_status(s)) continue;
       int r;
@@ -2482,7 +2977,8 @@ Result Engine::runGraph() {
     }
     updateStreamState(in, gs);
   };
-  auto closeInput = [&](GIn& in) {
+  auto& closeInput = R.closeInput;
+  closeInput = [&](GIn& in) {
     for (auto& gs : in.streams) {
       for (auto* s : gs->srcs)
         if (!av_buffersrc_get_status(s)) {
@@ -2497,10 +2993,12 @@ Result Engine::runGraph() {
     in.still.reset();
     in.file.reset();  // released as soon as it's done
   };
-  auto allClosed = [](GIn& in) {
+  auto& allClosed = R.allClosed;
+  allClosed = [](GIn& in) {
     return std::all_of(in.streams.begin(), in.streams.end(), [](const std::unique_ptr<GStream>& s) { return s->closed; });
   };
-  auto decode = [&](GIn& in, GStream& gs, AVPacket* pkt) {
+  auto& decode = R.decode;
+  decode = [&](GIn& in, GStream& gs, AVPacket* pkt) {
     AVCodecContext* dec = gs.dec.get();
     AVStream* st = gs.st;
     bool video = st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO;
@@ -2549,7 +3047,8 @@ Result Engine::runGraph() {
       av_frame_unref(frame.get());
     }
   };
-  auto feed = [&](GIn& in) {
+  auto& feed = R.feed;
+  feed = [&](GIn& in) {
     if (in.stillMode) {
       GStream& gs = *in.streams[0];
       double t = static_cast<double>(in.stillIndex) / in.fps;
@@ -2605,7 +3104,8 @@ Result Engine::runGraph() {
     av_packet_unref(pkt_.get());
     if (allClosed(in)) closeInput(in);
   };
-  auto estimate = [&]() {
+  auto& estimate = R.estimate;
+  estimate = [&]() {
     double total = 0, done = 0;
     for (auto& in : ins) {
       if (in.length <= 0) continue;
@@ -2615,11 +3115,38 @@ Result Engine::runGraph() {
     return total > 0 ? done / total : -1.0;
   };
 
-  while (!(vMainEof && aMainEof)) {
+}
+
+// The graph's state lives in graph_ (GraphRun) between steps; these names
+// are references to it, as the lambdas that capture them were made with.
+#define FFB_GRAPH_STATE(R)                 \
+  auto& ins = R.ins;                       \
+  auto& vt = R.vt;                         \
+  auto& at = R.at;                         \
+  auto& vMainEof = R.vMainEof;             \
+  auto& aMainEof = R.aMainEof;             \
+  auto& drainTail = R.drainTail;           \
+  auto& pullMain = R.pullMain;             \
+  auto& feed = R.feed;                     \
+  auto& estimate = R.estimate;             \
+  (void)ins, (void)vt, (void)at, (void)vMainEof, (void)aMainEof, (void)drainTail, (void)pullMain, (void)feed, (void)estimate
+
+// One turn: take what the graph has, then feed it one packet. False when its outputs have ended.
+bool Engine::stepGraph() {
+  GraphRun& R = *graph_;
+  FFB_GRAPH_STATE(R);
+  if (vMainEof && aMainEof) return false;
+  {
     job_.throwIfCancelled();
+    // Frames the external encoder had no room for yet.
+    if (video_.external && vt.graph && !vt.eof) {
+      drainTail(true);
+      if (backlog()) return true;
+    }
     if (!vMainEof) pullMain(true);
+    if (backlog()) return true;
     if (!aMainEof) pullMain(false);
-    if (vMainEof && aMainEof) break;
+    if (vMainEof && aMainEof) return false;
     // Feed the input the graph is waiting for; else the one furthest behind.
     GIn* pick = nullptr;
     unsigned best = 0;
@@ -2638,7 +3165,7 @@ Result Engine::runGraph() {
       // Every input is read and closed, and the graph still wants more: a sink
       // fed by nothing. Nothing more will come.
       job_.log(AV_LOG_VERBOSE, "[muxen] the graph waits for input that has ended");
-      break;
+      return false;
     }
     feed(*pick);
     if (!opt_.outDuration) {
@@ -2646,25 +3173,34 @@ Result Engine::runGraph() {
       if (e >= 0) meter_->setEstimate(e);
     }
   }
+  return true;
+}
+
+// After the loop: what the fitting graphs still hold. True while there's more.
+bool Engine::stepGraphTail() {
+  GraphRun& R = *graph_;
+  FFB_GRAPH_STATE(R);
   for (bool video : {true, false}) {
     Graph& t = video ? vt : at;
     if (!t.graph || t.eof) continue;
-    {
+    if (!R.tailClosed[video]) {
+      R.tailClosed[video] = true;
       JobScope s(job_);
       (void)av_buffersrc_add_frame(t.src, nullptr);
     }
     drainTail(video);
+    if (video && !t.eof && backlog()) return true;
   }
   // Audio as long as the video: silence where the graph's audio ended first.
   if (audio_.enc && video_.enc && videoEndUs_ > 0)
     padAudioTo(av_rescale_q(videoEndUs_, AV_TIME_BASE_Q, audio_.enc->time_base));
   ins.clear();
-  return finish(t0);
+  return false;
 }
 
-}  // namespace
+#undef FFB_GRAPH_STATE
 
-Result transcode(Job& job, const std::vector<Input>& inputs, const Output& output, const std::string& options) {
+Options parseTranscode(const std::vector<Input>& inputs, const std::string& options) {
   if (inputs.empty()) throw Error(Code::InvalidArgument, "transcode needs at least one input");
   json o = parseOptions(options);
   if (o.is_object() && o.contains("inputs")) {
@@ -2672,11 +3208,45 @@ Result transcode(Job& job, const std::vector<Input>& inputs, const Output& outpu
     for (const char* k : {"start", "end", "duration", "segments"}) rest.erase(k);
     Options opt = parse(rest, 1);
     parseGraph(o, opt, inputs.size());
-    Engine engine(job, inputs, output, std::move(opt));
-    return engine.runGraph();
+    return opt;
   }
-  Engine engine(job, inputs, output, parse(o, inputs.size()));
+  return parse(o, inputs.size());
+}
+
+class Session final : public TranscodeSession {
+ public:
+  Session(Job& job, std::vector<Input> inputs, Output output, Options opt)
+      : inputs_(std::move(inputs)), output_(std::move(output)), engine_(job, inputs_, output_, std::move(opt), true) {
+    engine_.start();
+  }
+  std::string config() override { return engine_.external() ? engine_.externalConfig() : "null"; }
+  std::optional<EncoderFrame> next() override { return engine_.nextExternal(); }
+  void packet(const uint8_t* data, size_t size, int64_t timestamp, bool keyframe, const uint8_t* config, size_t configSize) override {
+    engine_.externalPacket(data, size, timestamp, keyframe, config, configSize);
+  }
+  Result finish(const std::string& encoder, bool hardware) override {
+    if (engine_.external()) engine_.setExternalEncoder(encoder, hardware);
+    engine_.externalDrain();  // a stream shorter than the window
+    while (engine_.advance()) {}
+    return engine_.complete();
+  }
+
+ private:
+  std::vector<Input> inputs_;
+  Output output_;
+  Engine engine_;
+};
+
+}  // namespace
+
+Result transcode(Job& job, const std::vector<Input>& inputs, const Output& output, const std::string& options) {
+  Engine engine(job, inputs, output, parseTranscode(inputs, options));
   return engine.run();
+}
+
+std::unique_ptr<TranscodeSession> openTranscode(Job& job, std::vector<Input> inputs, Output output, const std::string& options) {
+  Options opt = parseTranscode(inputs, options);
+  return std::make_unique<Session>(job, std::move(inputs), std::move(output), std::move(opt));
 }
 
 }  // namespace ffb

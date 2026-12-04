@@ -1,5 +1,6 @@
 // Library entry: hands FFmpeg the JavaVM (MediaCodec needs it), keeps what
 // content:// URIs need, then registers the Nitro HybridObjects.
+#include <fbjni/fbjni.h>
 #include <jni.h>
 
 #include <string>
@@ -76,5 +77,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     }
     if (env->ExceptionCheck()) env->ExceptionClear();
   }
-  return margelo::nitro::muxen::initialize(vm);
+  return facebook::jni::initialize(vm, [] {
+    margelo::nitro::muxen::registerAllNatives();
+  });
 }

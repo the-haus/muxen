@@ -1,6 +1,6 @@
 {
   "name": "@muxen/react-native",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Muxen for React Native: One FFmpeg API for web, React Native and Node. FFmpeg on native threads on iOS and Android, with VideoToolbox and MediaCodec. A Nitro module; works with Expo.",
   "keywords": [
     "ffmpeg",

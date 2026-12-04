@@ -2,6 +2,13 @@
 
 All notable changes to Muxen.
 
+## 0.3.1 (2026-12-04)
+
+- React Native (Android): the library no longer warns at build time that
+  `initialize` is deprecated; it registers its HybridObjects with
+  `registerAllNatives()` inside `facebook::jni::initialize`, as nitrogen 0.37
+  asks.
+
 ## 0.3.0 (2026-12-04)
 
 - Web: H.264 through WebCodecs. With `video: { hardware: "prefer" }` (or

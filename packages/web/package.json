@@ -1,6 +1,6 @@
 {
   "name": "@muxen/web",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Muxen for the browser: One FFmpeg API for web, React Native and Node. FFmpeg compiled to WebAssembly in Web Workers, multi-threaded on cross-origin isolated pages; files are read in slices, never copied whole.",
   "keywords": [
     "ffmpeg",

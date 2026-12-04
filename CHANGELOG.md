@@ -2,7 +2,7 @@
 
 All notable changes to Muxen.
 
-## Unreleased
+## 0.3.0 (2026-12-04)
 
 - Web: H.264 through WebCodecs. With `video: { hardware: "prefer" }` (or
   `"require"`), `@muxen/web` encodes H.264 into MP4/MOV/Matroska with the

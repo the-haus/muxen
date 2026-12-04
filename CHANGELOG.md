@@ -23,6 +23,10 @@ All notable changes to Muxen.
 - `hardware: "require"` now fails with `UnsupportedError` when no hardware
   encoder can be had, as documented, instead of falling back to software for
   codecs the hardware table lists.
+- Web: once the WebAssembly heap grew past 2 GB (many concurrent jobs), reads
+  from bytes, Blobs and URLs failed with `IoError` ("can't open the input")
+  and results could be read from the wrong place: pointers reached JavaScript
+  as negative numbers. This was the abort storm test's rare failure.
 - Core: transcodes run step by step (`ffb::openTranscode`, a
   `TranscodeSession`), so an engine can encode the video outside the core.
 

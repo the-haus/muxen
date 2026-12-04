@@ -49,24 +49,28 @@ char* dup(const std::string& s) {
 
 // ---------------------------------------------------------------------------
 // JS sources and sinks, reached through the host thread.
+//
+// The heap can grow past 2 GB (MAXIMUM_MEMORY=4GB; a burst of concurrent jobs
+// does): pointers reach JS as signed 32-bit numbers, so each is made unsigned
+// (>>> 0) before it indexes the heap.
 
 // Reads `len` bytes at `offset` of JS source `id` into `dst`; returns the count or -1.
 EM_JS(int, js_source_read, (int id, double offset, uint8_t* dst, int len), {
-  return Module.ffbSourceRead(id, offset, dst, len);
+  return Module.ffbSourceRead(id, offset, dst >>> 0, len);
 });
 EM_JS(int, js_sink_write, (int id, const uint8_t* src, int len), {
-  return Module.ffbSinkWrite(id, src, len);
+  return Module.ffbSinkWrite(id, src >>> 0, len);
 });
 EM_JS(double, js_sink_seek, (int id, double pos), {
   return Module.ffbSinkSeek(id, pos);
 });
 EM_JS(void, js_event, (int jobId, int kind, char* text), {
   // kind 0: progress JSON, 1: log "level\tline". Takes ownership of text.
-  Module.ffbEvent(jobId, kind, text);
+  Module.ffbEvent(jobId, kind, text >>> 0);
 });
 EM_JS(void, js_complete, (int jobId, int ok, char* jsonText, uint8_t* data, int dataLen, char* code), {
   // Takes ownership of jsonText, data and code.
-  Module.ffbComplete(jobId, ok, jsonText, data, dataLen, code);
+  Module.ffbComplete(jobId, ok, jsonText >>> 0, data >>> 0, dataLen, code >>> 0);
 });
 
 #ifdef __EMSCRIPTEN_PTHREADS__

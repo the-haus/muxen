@@ -16,7 +16,11 @@ class StreamReader : public Reader {
     if (idx_ < 0) throw Error(Code::NoStream, type == AVMEDIA_TYPE_VIDEO ? "the input has no video" : "the input has no audio");
     st_ = in_.fmt->streams[idx_];
     discardOthers(in_.fmt, {idx_});
-    dec_ = openDecoder(job, st_);
+    // Hardware for video; keyframes only decode in software (MediaCodec
+    // can't skip the frames between).
+    HwDecode hw = type == AVMEDIA_TYPE_VIDEO && !opt<bool>(o, "keyframesOnly", false) ? parseHwDecode(o) : HwDecode::Off;
+    dec_ = std::make_unique<Decoder>(job, st_, hw);
+    dec_->test = parseHwDecodeTest(o);
     base_ = in_.fmt->start_time != AV_NOPTS_VALUE ? static_cast<double>(in_.fmt->start_time) / AV_TIME_BASE : 0;
     start_ = optTime(o, "start");
     end_ = optTime(o, "end");
@@ -46,7 +50,7 @@ class StreamReader : public Reader {
       }
       if (drained_) return std::nullopt;
       // Decode one more frame into the graph.
-      int r = avcodec_receive_frame(dec_.get(), frame_.get());
+      int r = dec_->receive(frame_.get());
       if (r >= 0) {
         frame_->pts = frame_->best_effort_timestamp;
         if (!graph_.graph) graph_ = buildGraph(job_, type_ == AVMEDIA_TYPE_VIDEO ? "buffer" : "abuffer", sourceArgs(), type_ == AVMEDIA_TYPE_VIDEO ? "buffersink" : "abuffersink", chain());
@@ -72,15 +76,15 @@ class StreamReader : public Reader {
       int ret = av_read_frame(in_.fmt, pkt_.get());
       if (ret < 0) {
         if (job_.cancelled()) throw Error(Code::Aborted, "aborted");
-        avcodec_send_packet(dec_.get(), nullptr);
+        dec_->send(nullptr);
         sentEof_ = true;
         continue;
       }
       if (pkt_->stream_index == idx_) {
         // Frames before `start` are trimmed away: don't decode the ones nothing refers to.
-        if (type_ == AVMEDIA_TYPE_VIDEO && start_ && *start_ > 0 && dec_->skip_frame != AVDISCARD_NONKEY)
-          skipNonRefBefore(dec_.get(), pkt_.get(), st_, base_ + *start_ - 0.5);
-        avcodec_send_packet(dec_.get(), pkt_.get());
+        if (type_ == AVMEDIA_TYPE_VIDEO && start_ && *start_ > 0 && dec_->get()->skip_frame != AVDISCARD_NONKEY)
+          skipNonRefBefore(dec_->get(), pkt_.get(), st_, base_ + *start_ - 0.5);
+        dec_->send(pkt_.get());
       }
       av_packet_unref(pkt_.get());
     }
@@ -92,7 +96,7 @@ class StreamReader : public Reader {
   AVMediaType type_;
   int idx_ = -1;
   AVStream* st_ = nullptr;
-  CodecPtr dec_;
+  DecoderPtr dec_;
   Graph graph_;
   FramePtr frame_ = makeFrame();
   FramePtr out_ = makeFrame();
@@ -128,10 +132,10 @@ class FrameReader final : public StreamReader {
     pix_ = av_get_pix_fmt(pf.c_str());
     if (pix_ == AV_PIX_FMT_NONE) throw Error(Code::InvalidArgument, "unknown pixelFormat '" + pf + "'");
     fps_ = optNumber(o, "fps", 1e-3, 1000);
-    if (opt<bool>(o, "keyframesOnly", false)) dec_->skip_frame = AVDISCARD_NONKEY;
+    if (opt<bool>(o, "keyframesOnly", false)) dec_->get()->skip_frame = AVDISCARD_NONKEY;
     int rot = opt<bool>(o, "autoRotate", true) ? InputFile::rotation(st_) : 0;
     rotation_ = rot;
-    int sw = dec_->width, sh = dec_->height;
+    int sw = dec_->get()->width, sh = dec_->get()->height;
     if (sw <= 0 || sh <= 0) throw Error(Code::InvalidInput, "the video has no size");
     AVRational sar = av_guess_sample_aspect_ratio(in_.fmt, st_, nullptr);
     sw = displayWidth(sw, sar);
@@ -168,6 +172,7 @@ class FrameReader final : public StreamReader {
     j["rotation"] = rotation_;
     j["duration"] = in_.duration() > 0 ? json(in_.duration()) : json(nullptr);
     j["stream"] = idx_;
+    j["decoder"] = dec_->info();
     return dumpJson(j);
   }
 
@@ -178,7 +183,7 @@ class FrameReader final : public StreamReader {
   int width_ = 0, height_ = 0, rotation_ = 0;
   std::string fit_;
 
-  std::string sourceArgs() override { return videoSourceArgs(dec_.get(), st_->time_base); }
+  std::string sourceArgs() override { return videoSourceArgs(dec_->get(), st_->time_base, dec_->outputFormat()); }
   std::string chain() override {
     std::vector<std::string> f{trimFilter("trim"), deinterlaceFilter(st_->codecpar)};
     const AVPixFmtDescriptor* d = av_pix_fmt_desc_get(pix_);
@@ -222,8 +227,8 @@ class FrameReader final : public StreamReader {
 class SampleReader final : public StreamReader {
  public:
   SampleReader(Job& job, const Input& input, const json& o) : StreamReader(job, input, AVMEDIA_TYPE_AUDIO, o) {
-    rate_ = optInt(o, "sampleRate", 1, 768000).value_or(dec_->sample_rate > 0 && dec_->sample_rate <= 768000 ? dec_->sample_rate : 48000);
-    channels_ = optInt(o, "channels", 1, 16).value_or(dec_->ch_layout.nb_channels > 0 && dec_->ch_layout.nb_channels <= 16 ? dec_->ch_layout.nb_channels : 2);
+    rate_ = optInt(o, "sampleRate", 1, 768000).value_or(dec_->get()->sample_rate > 0 && dec_->get()->sample_rate <= 768000 ? dec_->get()->sample_rate : 48000);
+    channels_ = optInt(o, "channels", 1, 16).value_or(dec_->get()->ch_layout.nb_channels > 0 && dec_->get()->ch_layout.nb_channels <= 16 ? dec_->get()->ch_layout.nb_channels : 2);
     std::string fmt = opt<std::string>(o, "format", "f32");
     if (fmt == "f32" || fmt == "f32le" || fmt == "float") { sf_ = AV_SAMPLE_FMT_FLT; fmtName_ = "f32"; }
     else if (fmt == "s16" || fmt == "s16le") { sf_ = AV_SAMPLE_FMT_S16; fmtName_ = "s16"; }
@@ -247,7 +252,7 @@ class SampleReader final : public StreamReader {
   AVSampleFormat sf_ = AV_SAMPLE_FMT_FLT;
   std::string fmtName_;
 
-  std::string sourceArgs() override { return audioSourceArgs(dec_.get(), st_->time_base); }
+  std::string sourceArgs() override { return audioSourceArgs(dec_->get(), st_->time_base); }
   std::string chain() override {
     AVChannelLayout l{};
     av_channel_layout_default(&l, channels_);

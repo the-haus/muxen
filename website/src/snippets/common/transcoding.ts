@@ -41,6 +41,14 @@ await transcode(input, { video: { encoder: "libopenh264" } });             // na
 if (await canEncode("hevc")) { /* an HEVC encoder is in this build */ }
 // #endregion hardware
 
+// #region decode
+const d = await transcode(input, { video: { codec: "h264", maxSize: 1080 }, decode: { hardware: "prefer" } }); // the default
+console.log(d.decoders); // [{ input: 0, type: "video", decoder: "hevc_videotoolbox", hardware: true, fellBack: false }]
+
+await transcode(input, { decode: { hardware: "require" } }); // UnsupportedError rather than software
+await transcode(input, { decode: { hardware: "off" } });     // software only
+// #endregion decode
+
 // #region presets
 await transcode(input, presets.web);
 await transcode(input, { ...presets.upload, onProgress: (p) => (bar.value = p.ratio) });

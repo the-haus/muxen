@@ -1,6 +1,6 @@
 {
   "name": "@muxen/node",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Muxen for Node.js: One FFmpeg API for web, React Native and Node. FFmpeg in-process through a prebuilt Node-API addon, multi-threaded, with hardware encoders; no ffmpeg binary needed.",
   "keywords": [
     "ffmpeg",

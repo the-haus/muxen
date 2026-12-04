@@ -68,6 +68,116 @@ const PATCHES = [
         return ret;`,
     done: "/* No threads in this build: one slice, on this thread. */",
   },
+  {
+    lib: "ffmpeg",
+    file: "libavcodec/mediacodecdec_common.c",
+    why: "MediaCodec decodes 10-bit video (HDR from phones) to P010 buffers; FFmpeg knows no such colour format and fails the stream. Map it to P010LE.",
+    find: "    COLOR_FormatYUV420SemiPlanar                          = 0x15,\n",
+    replace: "    COLOR_FormatYUV420SemiPlanar                          = 0x15,\n    COLOR_FormatYUVP010                                   = 0x36, /* muxen: 10-bit semi-planar */\n",
+    done: "COLOR_FormatYUVP010                                   = 0x36,",
+  },
+  {
+    lib: "ffmpeg",
+    file: "libavcodec/mediacodecdec_common.c",
+    why: "As above: the table entry.",
+    find: "    { COLOR_FormatYUV420SemiPlanar,                          AV_PIX_FMT_NV12    },\n",
+    replace: "    { COLOR_FormatYUV420SemiPlanar,                          AV_PIX_FMT_NV12    },\n    { COLOR_FormatYUVP010,                                   AV_PIX_FMT_P010LE  },\n",
+    done: "{ COLOR_FormatYUVP010,",
+  },
+  {
+    lib: "ffmpeg",
+    file: "libavcodec/mediacodecdec_common.c",
+    why: "As above: P010 is copied like NV12, two bytes a sample.",
+    find: "    case COLOR_FormatYUV420SemiPlanar:\n    case COLOR_QCOM_FormatYUV420SemiPlanar:\n",
+    replace: "    case COLOR_FormatYUV420SemiPlanar:\n    case COLOR_FormatYUVP010:\n    case COLOR_QCOM_FormatYUV420SemiPlanar:\n",
+    done: "    case COLOR_FormatYUVP010:\n",
+  },
+  {
+    lib: "ffmpeg",
+    file: "libavcodec/mediacodecdec.c",
+    why: "A codec that neither frees an input buffer nor gives a frame (the Android emulator's goldfish decoders, a broken device codec) made receive_frame spin forever, past every cancel. Give up after 500 ms with EAGAIN: the caller decides (Muxen falls back to software).",
+    find: `                if (ff_AMediaCodec_infoTryAgainLater(s->ctx->codec, index) &&
+                    ret == AVERROR(EAGAIN))
+                    continue;`,
+    replace: `                if (ff_AMediaCodec_infoTryAgainLater(s->ctx->codec, index) &&
+                    ret == AVERROR(EAGAIN)) {
+                    /* muxen: not forever */
+                    if (!stuck_since)
+                        stuck_since = av_gettime_relative();
+                    else if (av_gettime_relative() - stuck_since > 500000)
+                        return AVERROR(EAGAIN);
+                    continue;
+                }`,
+    done: "/* muxen: not forever */",
+  },
+  {
+    lib: "ffmpeg",
+    file: "libavcodec/mediacodecdec.c",
+    why: "As above: the clock and the variable.",
+    find: `static int mediacodec_receive_frame(AVCodecContext *avctx, AVFrame *frame)
+{
+    MediaCodecContext *s = avctx->priv_data;
+    int ret;
+    ssize_t index;
+`,
+    replace: `static int mediacodec_receive_frame(AVCodecContext *avctx, AVFrame *frame)
+{
+    MediaCodecContext *s = avctx->priv_data;
+    int ret;
+    ssize_t index;
+    int64_t stuck_since = 0; /* muxen */
+`,
+    done: "int64_t stuck_since = 0; /* muxen */",
+  },
+  {
+    lib: "ffmpeg",
+    file: "libavcodec/mediacodecdec.c",
+    why: "As above: av_gettime_relative().",
+    find: '#include "libavutil/pixfmt.h"\n',
+    replace: '#include "libavutil/pixfmt.h"\n#include "libavutil/time.h" /* muxen */\n',
+    done: '#include "libavutil/time.h" /* muxen */',
+  },
+  {
+    lib: "ffmpeg",
+    file: "libavcodec/mediacodec_sw_buffer.c",
+    why: "As above: crop and row widths in bytes for two-byte samples (P010).",
+    find: `            src += s->slice_height * s->stride;
+            src += s->crop_top * s->stride;
+            src += s->crop_left;
+        }
+
+        if (frame->linesize[i] == s->stride) {
+            memcpy(frame->data[i], src, height * s->stride);
+        } else {
+            int j, width;
+            uint8_t *dst = frame->data[i];
+
+            if (i == 0) {
+                width = avctx->width;
+            } else if (i == 1) {
+                width = FFMIN(frame->linesize[i], FFALIGN(avctx->width, 2));
+            }`,
+    replace: `            src += s->slice_height * s->stride;
+            src += s->crop_top * s->stride;
+            src += s->crop_left;
+        }
+        if (frame->format == AV_PIX_FMT_P010LE) /* muxen: two bytes a sample */
+            src += s->crop_left;
+
+        if (frame->linesize[i] == s->stride) {
+            memcpy(frame->data[i], src, height * s->stride);
+        } else {
+            int j, width;
+            int bps = frame->format == AV_PIX_FMT_P010LE ? 2 : 1;
+            uint8_t *dst = frame->data[i];
+
+            if (i == 0) {
+                width = avctx->width * bps;
+            } else if (i == 1) {
+                width = FFMIN(frame->linesize[i], FFALIGN(avctx->width, 2) * bps);
+            }`,
+    done: "/* muxen: two bytes a sample */",
+  },
 ];
 
 export function applyPatches(lib) {

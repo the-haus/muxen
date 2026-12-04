@@ -143,7 +143,13 @@
     "webvtt",
     "ass",
     "ssa",
-    "movtext"
+    "movtext",
+    "h264_mediacodec",
+    "hevc_mediacodec",
+    "vp8_mediacodec",
+    "vp9_mediacodec",
+    "av1_mediacodec",
+    "mpeg4_mediacodec"
   ],
   "encoders": [
     "aac",
@@ -349,5 +355,14 @@
     "cache",
     "concat",
     "subfile"
+  ],
+  "hwaccels": [
+    "h264_videotoolbox",
+    "hevc_videotoolbox",
+    "vp9_videotoolbox",
+    "av1_videotoolbox",
+    "mpeg4_videotoolbox",
+    "mpeg2_videotoolbox",
+    "prores_videotoolbox"
   ]
 }

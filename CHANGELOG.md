@@ -2,7 +2,7 @@
 
 All notable changes to Muxen.
 
-## Unreleased
+## 0.3.0 (2026-12-04)
 
 - Web: H.264 through WebCodecs. With `video: { hardware: "prefer" }` (or
   `"require"`), `@muxen/web` encodes H.264 into MP4/MOV/Matroska with the
@@ -23,8 +23,33 @@ All notable changes to Muxen.
 - `hardware: "require"` now fails with `UnsupportedError` when no hardware
   encoder can be had, as documented, instead of falling back to software for
   codecs the hardware table lists.
+- Web: once the WebAssembly heap grew past 2 GB (many concurrent jobs), reads
+  from bytes, Blobs and URLs failed with `IoError` ("can't open the input")
+  and results could be read from the wrong place: pointers reached JavaScript
+  as negative numbers. This was the abort storm test's rare failure.
 - Core: transcodes run step by step (`ffb::openTranscode`, a
   `TranscodeSession`), so an engine can encode the video outside the core.
+
+- Hardware video decoding: `decode: { hardware: "prefer" | "require" | "off" }`
+  on `transcode()` (single input and filter graphs) and `frames()`, default
+  `"prefer"`. VideoToolbox on iOS and macOS (FFmpeg's hwaccel; frames copied to
+  NV12/P010 for the filters), MediaCodec on Android, for 8- and 10-bit 4:2:0
+  video. A platform decoder that fails, at the start or mid-stream, gives way
+  to software from the last keyframe with the frames already delivered
+  dropped: same frames, same timestamps. `result.decoders` and
+  `framesInfo.decoder` say what decoded each stream; `capabilities().hardwareDecoders`
+  lists the codecs covered. A platform decoder that stalls (takes packets and
+  gives no frames for 2 s, as the Android emulator's do) or ends the stream
+  short is replaced the same way; FFmpeg's MediaCodec wrapper no longer waits
+  forever for such a codec, and a decoder that stalled is skipped for streams
+  like it for the rest of the process. Rebuild FFmpeg for Apple and Android targets.
+- MediaCodec 10-bit output (P010) is read instead of failing the stream.
+- Android: `content://` URIs (pickers, MediaStore, the Storage Access
+  Framework) are read through the ContentResolver's file descriptor, with no
+  copy, seekable when the provider gives a file. They used to be rejected.
+- Progress has `stage` (`"decode"`, `"graph"`, `"encode"`, `"mux"`, only
+  forward, each change reported at once) and `etaMs`. `ratio` never goes down
+  and is 1 only in the last report.
 
 ## 0.2.0 (2026-12-03)
 

@@ -680,23 +680,48 @@ CodecPtr openDecoder(Job& job, AVStream* st, bool allowHardware, int64_t maxPixe
 ProgressMeter::ProgressMeter(Job& job, double duration) : job_(job), duration_(duration), start_(av_gettime_relative()) {}
 
 void ProgressMeter::update(double time, int64_t frames, int64_t bytes, bool force) {
+  time_ = std::max(time_, time);
+  frames_ = frames;
+  bytes_ = bytes;
   if (!job_.onProgress) return;
   int64_t now = av_gettime_relative();
   if (!force && now - last_ < static_cast<int64_t>(job_.progressInterval * 1e6)) return;
+  report(time, frames, bytes, force);
+}
+
+void ProgressMeter::stage(const char* name) {
+  static const char* const kOrder[] = {"decode", "graph", "encode", "mux"};
+  int i = 0;
+  while (i < 4 && std::strcmp(kOrder[i], name) != 0) i++;
+  if (i >= 4 || i <= stageIndex_) return;
+  stageIndex_ = i;
+  stage_ = kOrder[i];
+  if (job_.onProgress) report(time_, frames_, bytes_, false);
+}
+
+void ProgressMeter::report(double time, int64_t frames, int64_t bytes, bool force) {
+  int64_t now = av_gettime_relative();
   last_ = now;
   double wall = (now - start_) / 1e6;
   Progress p;
-  p.time = std::max(0.0, time);
+  p.stage = stage_;
+  p.time = std::max(0.0, std::max(time, time_));
   p.duration = duration_;
   p.ratio = duration_ > 0 ? std::clamp(p.time / duration_, 0.0, 1.0) : -1;
   if (duration_ <= 0 && estimate_ >= 0) {
     p.ratio = estimate_;
     p.duration = estimate_ > 0.02 ? std::max(p.time, p.time / estimate_) : 0;
   }
+  if (p.ratio >= 0) {
+    // 1 is the end and only the end; before it, never lower than before.
+    p.ratio = force ? 1 : std::max(ratio_, std::min(p.ratio, 0.999));
+    ratio_ = p.ratio;
+  }
   if (force && (duration_ > 0 || estimate_ >= 0)) {
-    p.ratio = 1;
     if (duration_ <= 0) p.duration = p.time;
   }
+  if (force) p.etaMs = 0;
+  else if (p.ratio >= 0.01 && wall > 0.05) p.etaMs = std::max(0.0, wall * (1 - p.ratio) / p.ratio * 1000);
   p.frames = frames;
   p.fps = wall > 0 ? frames / wall : 0;
   p.speed = wall > 0 ? p.time / wall : 0;
@@ -909,13 +934,14 @@ Graph buildGraph(Job& job, const std::string& srcName, const std::string& srcArg
   return g;
 }
 
-std::string videoSourceArgs(const AVCodecContext* dec, AVRational tb) {
-  if (dec->width <= 0 || dec->height <= 0 || dec->pix_fmt == AV_PIX_FMT_NONE)
+std::string videoSourceArgs(const AVCodecContext* dec, AVRational tb, int pixFmt) {
+  if (pixFmt < 0) pixFmt = dec->pix_fmt;
+  if (dec->width <= 0 || dec->height <= 0 || pixFmt == AV_PIX_FMT_NONE)
     throw Error(Code::InvalidInput, "the video has no size or pixel format");
   if (tb.num <= 0 || tb.den <= 0) tb = AVRational{1, 90000};
   AVRational sar = dec->sample_aspect_ratio.num > 0 ? dec->sample_aspect_ratio : AVRational{1, 1};
   std::string args = "video_size=" + std::to_string(dec->width) + "x" + std::to_string(dec->height) +
-                     ":pix_fmt=" + std::to_string(dec->pix_fmt) + ":time_base=" + std::to_string(tb.num) + "/" +
+                     ":pix_fmt=" + std::to_string(pixFmt) + ":time_base=" + std::to_string(tb.num) + "/" +
                      std::to_string(tb.den) + ":pixel_aspect=" + std::to_string(sar.num) + "/" + std::to_string(sar.den);
   AVColorSpace cs = safeColorSpace(dec->colorspace);
   AVColorRange range = safeColorRange(dec->color_range);

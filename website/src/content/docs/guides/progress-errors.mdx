@@ -25,6 +25,22 @@ Every job takes the same [`JobOptions`](/reference/jobs/#joboptions): `signal`, 
 | `fps` | Frames encoded per second. |
 | `speed` | Seconds of output per second of work (`4` = four times real time). |
 | `bytes` | Bytes written so far. |
+| `stage` | What the job is doing: `"decode"`, `"graph"`, `"encode"` or `"mux"` (below). |
+| `etaMs` | Milliseconds still to go, from the time so far; -1 when unknown, 0 at the end. |
+
+`ratio` never goes down, and it is 1 only in the last report, once the output is complete.
+
+A `transcode` moves through four stages, only forward, and each change is reported at once
+rather than at the next `progressInterval`:
+
+| `stage` | The job is… |
+| --- | --- |
+| `"decode"` | reading the inputs. Decoding, filtering and encoding go together, frame by frame: most of the job. |
+| `"graph"` | done reading; the filters give what they hold (a `reverse`, the tail of an `xfade`). |
+| `"encode"` | flushing the encoders, which hold frames back (hardware encoders more than most). |
+| `"mux"` | finishing the output: its trailer, and for MP4 the index moved to the front. |
+
+A "finishing…" state in an app is `stage !== "decode"`. Other tasks stay in `"decode"`.
 
 `duration` is what will be written, so a trimmed job reports progress through the trimmed part. Keep the
 callback cheap: on React Native and in the browser it runs on the JS thread, between the engine's messages.

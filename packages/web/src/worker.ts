@@ -287,7 +287,7 @@ async function transcodeWithWebCodecs(
           if (failure) return;
           const bytes = new Uint8Array(chunk.byteLength);
           chunk.copyTo(bytes);
-          const p = M._ffb_malloc(bytes.length);
+          const p = M._ffb_malloc(bytes.length) >>> 0;
           heap().set(bytes, p);
           let cp = 0, cl = 0;
           const desc = first ? meta?.decoderConfig?.description : undefined;
@@ -295,7 +295,7 @@ async function transcodeWithWebCodecs(
             const d = desc instanceof ArrayBuffer || (typeof SharedArrayBuffer !== "undefined" && desc instanceof SharedArrayBuffer)
               ? new Uint8Array(desc) : new Uint8Array((desc as ArrayBufferView).buffer, (desc as ArrayBufferView).byteOffset, (desc as ArrayBufferView).byteLength);
             cl = d.length;
-            cp = M._ffb_malloc(cl);
+            cp = M._ffb_malloc(cl) >>> 0;
             heap().set(d, cp);
           }
           first = false;

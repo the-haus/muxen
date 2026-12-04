@@ -101,10 +101,10 @@ instead of memory, and set `limits` for untrusted uploads.
 No. It works with a development build (`npx expo prebuild`, or EAS Build), with no config
 plugin.
 
-### `content:// URIs can't be opened by path`
+### Can I pass a `content://` URI?
 
-Android picker results are `content://` URIs. Copy the file to the cache directory first
-and pass the copy's `file://` URI: [React Native specifics](/guides/react-native/#content-uris).
+Yes, on Android, since 0.3.0: it is read through the ContentResolver's file descriptor, with
+no copy. See [React Native specifics](/guides/react-native/#content-uris).
 
 ### The hardware encoder isn't used
 

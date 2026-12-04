@@ -133,9 +133,9 @@ const engine: Engine = {
     }
     if (s instanceof URL) s = s.href;
     if (typeof s === "string") {
-      if (/^content:/i.test(s))
-        throw new InvalidArgumentError("content:// URIs can't be opened by path: copy the file to the cache directory first (expo-file-system)");
-      if (isUrlLike(s) || !/^[a-z]+:/i.test(s)) return { kind: "url", url: s, ...(format ? { format } : {}) };
+      // content:// (Android pickers, MediaStore, SAF): the native side reads
+      // the ContentResolver's file descriptor; nothing is copied.
+      if (isUrlLike(s) || /^content:/i.test(s) || !/^[a-z]+:/i.test(s)) return { kind: "url", url: s, ...(format ? { format } : {}) };
       throw new InvalidArgumentError(`can't open ${s.slice(0, s.indexOf(":") + 1)} URIs: pass a file path, file:// or http(s) URL, or bytes`);
     }
     return null;

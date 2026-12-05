@@ -2,6 +2,18 @@
 
 All notable changes to Muxen.
 
+## 0.3.2 (2026-12-05)
+
+- React Native (iOS): `MuxenCore` no longer exports FFmpeg's or its codec
+  libraries' symbols. The slice was a plain merge of static libraries, so an
+  app that also links one of those libraries got ours in its place: with
+  SDWebImageAVIFCoder (expo-image) the app's libavif called our dav1d 1.5.5
+  with structs sized for its own libdav1d 1.2.0, and every AVIF decode could
+  abort the app (`__stack_chk_fail` in `dav1dCodecGetNextImage`). Each slice
+  is now pre-linked into one object whose only exports are the core's
+  (`ffb::`), and the build fails if anything else is left public. Android
+  already linked its library with `--exclude-libs,ALL`.
+
 ## 0.3.1 (2026-12-04)
 
 - React Native (Android): the library no longer warns at build time that

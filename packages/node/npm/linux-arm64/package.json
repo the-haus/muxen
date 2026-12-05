@@ -1,6 +1,6 @@
 {
   "name": "@muxen/node-linux-arm64",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "The @muxen/node addon for linux-arm64. Installed automatically with @muxen/node; don't depend on it directly.",
   "keywords": [
     "muxen",

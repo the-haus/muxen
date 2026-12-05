@@ -48,7 +48,10 @@ build_merged() {
 #
 # So the slice is pre-linked into ONE object (`ld -r`): the core is
 # force-loaded and pulls in only the library members it uses, and every symbol
-# but the core's own (`exported-symbols.txt`) becomes local. Common symbols
+# but the ones the core itself exports becomes local. That list is the core's
+# public symbols by NAME, not a pattern: a pattern also matches hidden symbols
+# (inline `ffb::` members, `std::shared_ptr<ffb::…>`), which ld64 before
+# Xcode 26 refuses to export ("cannot export hidden symbol"). Common symbols
 # (tentative definitions in libvpx, libwebp, dav1d) would stay global through
 # `ld -r`, which can't define them any more (`-d` is gone from ld64), so they
 # get a zero-filled definition of their size and alignment first.
@@ -65,9 +68,10 @@ prelink_apple() {
     ios-*) platform=ios sdk=iphoneos ;;
     macos-*) platform=macos sdk=macosx ;;
   esac
-  local keep="$ROOT/packages/react-native/scripts/exported-symbols.txt"
   local work
   work=$(mktemp -d)
+  local keep="$work/exports.txt"
+  public_symbols "$core" > "$keep"
   local link=(xcrun ld -r -arch "$arch" -platform_version "$platform" "$min" "$(xcrun --sdk "$sdk" --show-sdk-version)"
     -exported_symbols_list "$keep" -force_load "$core" "$@")
   # 1. Which commons the members we pull in carry, with size and alignment.
@@ -83,16 +87,23 @@ prelink_apple() {
   # 2. The slice: one object, the core's symbols its only exports.
   "${link[@]}" "$work/commons.o" -o "$work/MuxenCore.o" 2> >(grep -v "was built for newer\|no platform load command" >&2) || exit 1
   xcrun libtool -static -o "$out" "$work/MuxenCore.o"
+  check_private "$out" "$keep"
   rm -rf "$work"
-  check_private "$out"
 }
 
-# Stops the build when a slice exports anything but the core's own symbols
-# (C++, `ffb`): `exit`, not `return`, because the simulator slices are built
-# under `|| true`, where `set -e` is off.
+# The symbols an archive exports: defined, external, not hidden.
+public_symbols() {
+  xcrun nm -m "$1" | grep -v "(undefined)" | grep " external " \
+    | grep -v "private external\|non-external\|automatically hidden" | awk '{print $NF}' | sort -u
+}
+
+# Stops the build when a slice exports anything the core doesn't (its list:
+# `public_symbols` of the core). `exit`, not `return`: the simulator slices
+# are built under `|| true`, where `set -e` is off.
+#   check_private <slice.a> <exports.txt>
 check_private() {
   local leaked
-  leaked=$(xcrun nm -m "$1" | grep -v "(undefined)" | grep " external " | grep -v "private external\|non-external" | grep -v "3ffb" || true)
+  leaked=$(public_symbols "$1" | comm -23 - "$2")
   if [ -n "$leaked" ]; then
     echo "$1 exports symbols that aren't the core's:" >&2
     echo "$leaked" | head -20 >&2
